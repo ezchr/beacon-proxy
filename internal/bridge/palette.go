@@ -330,6 +330,15 @@ var traitStates = map[string][]blockProp{
 	},
 }
 
+const (
+	placementDirectionTrait = "minecraft:placement_direction"
+	cornerFlag              = "corner_and_cardinal_direction"
+)
+
+// cornerState is the stair shape (minecraft:corner) of a corner_and_cardinal_direction block, in the
+// client's value order.
+var cornerState = blockProp{"minecraft:corner", []any{"none", "inner_left", "inner_right", "outer_left", "outer_right"}}
+
 // multiBlockTrait is the trait of a block made of several parts (a curtain two blocks high): its
 // state minecraft:multi_block_part numbers the parts from 0, as many as the trait's part_count.
 const multiBlockTrait = "minecraft:multi_block"
@@ -376,11 +385,21 @@ func traitPropsKnown(b protocol.BlockEntry) (out []blockProp, unknown []string) 
 				out = append(out, blockProp{"minecraft:multi_block_part", parts})
 			}
 		}
+		// corner_and_cardinal_direction (custom stairs) enables two states: the cardinal
+		// direction (once, also when cardinal_direction is enabled too) and the corner after it.
+		corner := name == placementDirectionTrait && traitOn(enabled[cornerFlag])
+		if name == placementDirectionTrait {
+			known[cornerFlag] = true
+		}
 		for _, st := range traitStates[name] {
 			short := st.name[len("minecraft:"):]
 			known[short] = true
-			if traitOn(enabled[short]) {
+			cardinal := corner && st.name == "minecraft:cardinal_direction"
+			if traitOn(enabled[short]) || cardinal {
 				out = append(out, st)
+			}
+			if cardinal {
+				out = append(out, cornerState)
 			}
 		}
 		for short, on := range enabled {

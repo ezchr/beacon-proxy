@@ -93,7 +93,9 @@ type itemMap struct {
 }
 
 // newItemMap maps a backend's items onto the client's by name; nil when they are numbered alike.
-// An item the client doesn't know becomes air.
+// An item the client doesn't know becomes air, and so does, on its way to the server, a client item
+// the server doesn't have: with two servers' add-ons the client's number of one server's item can
+// be another item's number on the other server.
 func newItemMap(backend []protocol.ItemEntry, client map[string]int32) *itemMap {
 	m := &itemMap{to: map[int32]int32{}, back: map[int32]int32{}}
 	same := true
@@ -128,7 +130,25 @@ func (r *rewriter) item(id int32, toClient bool) int32 {
 	if v, ok := tbl[id]; ok {
 		return v
 	}
+	if !toClient {
+		return 0
+	}
 	return id
+}
+
+// setItemID renumbers an integer item id field.
+func (r *rewriter) setItemID(f reflect.Value, toClient bool) bool {
+	if r.items.Load() == nil || !f.CanSet() {
+		return false
+	}
+	switch f.Kind() {
+	case reflect.Int16, reflect.Int32, reflect.Int64:
+		if n := int64(r.item(int32(f.Int()), toClient)); n != f.Int() {
+			f.SetInt(n)
+			return true
+		}
+	}
+	return false
 }
 
 func (r *rewriter) swapRID(v uint64) uint64 {
@@ -417,6 +437,9 @@ func (r *rewriter) walk(v reflect.Value, toClient bool) bool {
 			}
 			return changed
 		}
+		if v.Type() == itemTypeType || v.Type() == reducerOutputType {
+			return r.setItemID(v.FieldByName("NetworkID"), toClient)
+		}
 		changed := false
 		t := v.Type()
 		for i := 0; i < t.NumField(); i++ {
@@ -438,6 +461,11 @@ func (r *rewriter) walk(v reflect.Value, toClient bool) bool {
 				continue
 			case fieldBlockID:
 				if r.blocks != nil && setUint(f, func(x uint64) uint64 { return uint64(r.block(uint32(x), toClient)) }) {
+					changed = true
+				}
+				continue
+			case fieldItemID:
+				if r.setItemID(f, toClient) {
 					changed = true
 				}
 				continue
@@ -476,6 +504,19 @@ const (
 	fieldRuntimeID
 	fieldUniqueID
 	fieldBlockID
+	fieldItemID
+)
+
+// itemIDFields are item network ids outside item stacks: potion recipes (the potion items and the
+// reagent), CompletedUsingItem and the item events.
+var itemIDFields = map[string]bool{
+	"InputItemID": true, "ReagentItemID": true, "OutputItemID": true,
+	"InputPotionID": true, "OutputPotionID": true, "UsedItemID": true, "ItemID": true,
+}
+
+var (
+	itemTypeType      = reflect.TypeOf(protocol.ItemType{})
+	reducerOutputType = reflect.TypeOf(protocol.MaterialReducerOutput{})
 )
 
 func fieldKind(name string) fieldClass {
@@ -486,6 +527,8 @@ func fieldKind(name string) fieldClass {
 		return fieldRuntimeID
 	case strings.HasSuffix(name, "UniqueID"):
 		return fieldUniqueID
+	case itemIDFields[name]:
+		return fieldItemID
 	}
 	return fieldOther
 }
@@ -573,6 +616,9 @@ func typeMayNeed(t reflect.Type, mode int, seen map[reflect.Type]bool) bool {
 		if t == itemStackType {
 			return mode != 0
 		}
+		if t == itemTypeType || t == reducerOutputType {
+			return mode&modeItems != 0
+		}
 		for i := 0; i < t.NumField(); i++ {
 			sf := t.Field(i)
 			if !sf.IsExported() {
@@ -583,6 +629,11 @@ func typeMayNeed(t reflect.Type, mode int, seen map[reflect.Type]bool) bool {
 				return true
 			case fieldBlockID:
 				if blocks {
+					return true
+				}
+				continue
+			case fieldItemID:
+				if mode&modeItems != 0 {
 					return true
 				}
 				continue

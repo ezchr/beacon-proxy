@@ -566,6 +566,13 @@ func (n *Network) packRejoinNeeded(server ServerConfig, have string) bool {
 	if c.StartGame != nil && len(c.StartGame.Blocks) > 0 {
 		return true // its custom blocks come with the join for it, like its packs
 	}
+	if c.Items != nil {
+		for _, it := range c.Items.Items {
+			if !strings.HasPrefix(it.Name, "minecraft:") {
+				return true // so do its custom items: the client has no number for them yet
+			}
+		}
+	}
 	if c.PacksInfo == nil {
 		return false
 	}
@@ -941,6 +948,9 @@ func (n *Network) makeUnion(variant string) (*union, error) {
 	u.actors = &packet.AvailableActorIdentifiers{SerialisedEntityIdentifiers: b}
 	ids := uniqueBlockIDs(u.blocks, blockServer) // see blockids.go
 	blockItemIDs(u.items.Items, ids, legacyItem, nextItemID)
+	for i := range u.items.Items {
+		syncItemDataID(&u.items.Items[i])
+	}
 	if u.palette, err = newBlockPalette(u.blocks); err != nil {
 		return nil, err
 	}

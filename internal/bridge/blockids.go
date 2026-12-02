@@ -125,3 +125,33 @@ func withBlockID(props map[string]any, id int64) map[string]any {
 	out["vanilla_block_data"] = vbd
 	return out
 }
+
+// syncItemDataID sets the "id" an item's data carries (Geyser writes the item's network id there)
+// to the item's union number. A renumbered item that kept its server's "id" claimed another item's
+// number. The data is copied: it is shared with the server's cached content.
+func syncItemDataID(it *protocol.ItemEntry) {
+	old, ok := it.Data["id"]
+	if !ok {
+		return
+	}
+	var v any
+	switch old.(type) {
+	case int32:
+		v = int32(it.RuntimeID)
+	case int16:
+		v = it.RuntimeID
+	case int64:
+		v = int64(it.RuntimeID)
+	default:
+		return
+	}
+	if v == old {
+		return
+	}
+	data := make(map[string]any, len(it.Data))
+	for k, x := range it.Data {
+		data[k] = x
+	}
+	data["id"] = v
+	it.Data = data
+}
