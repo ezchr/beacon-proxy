@@ -159,9 +159,9 @@ func TestMultiBlockTrait(t *testing.T) {
 		t.Fatalf("unknown traits %v", u)
 	}
 	odd := protocol.BlockEntry{Name: "x:odd", Properties: map[string]any{
-		"traits": []any{map[string]any{"name": "minecraft:placement_direction", "enabled_states": map[string]any{"sixteen_way_rotation": uint8(1)}}},
+		"traits": []any{map[string]any{"name": "minecraft:placement_direction", "enabled_states": map[string]any{"zz_future_state": uint8(1)}}},
 	}}
-	if u := UnknownBlockTraits([]protocol.BlockEntry{odd, curtain}); u["minecraft:placement_direction/sixteen_way_rotation"] != 1 {
+	if u := UnknownBlockTraits([]protocol.BlockEntry{odd, curtain}); u["minecraft:placement_direction/zz_future_state"] != 1 {
 		t.Fatalf("the unknown trait state is not reported: %v", u)
 	}
 }

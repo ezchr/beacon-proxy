@@ -318,7 +318,11 @@ type blockProp struct {
 	values []any
 }
 
-// traitStates are the states each block trait can enable, in the order the client adds them.
+// traitStates are the states each block trait can enable, in the order the client adds them, with
+// their values in the client's order. From the 1.26.63 client: PlacementDirection::applyToBlockType
+// adds cardinal_direction (also for corner_and_cardinal_direction, then corner), facing_direction,
+// sixteen_way_rotation (an int, 0-15); PlacementPosition::applyToBlockType adds block_face, then
+// vertical_half. The facing values are Facing::TO_STRING_ARR, the corner ones CornerShape's names.
 var traitStates = map[string][]blockProp{
 	"minecraft:placement_position": {
 		{"minecraft:block_face", []any{"down", "up", "north", "south", "west", "east"}},
@@ -327,7 +331,22 @@ var traitStates = map[string][]blockProp{
 	"minecraft:placement_direction": {
 		{"minecraft:cardinal_direction", []any{"south", "west", "north", "east"}},
 		{"minecraft:facing_direction", []any{"down", "up", "north", "south", "west", "east"}},
+		{"minecraft:sixteen_way_rotation", []any{int32(0), int32(1), int32(2), int32(3), int32(4), int32(5), int32(6), int32(7),
+			int32(8), int32(9), int32(10), int32(11), int32(12), int32(13), int32(14), int32(15)}},
 	},
+}
+
+// connectionTrait is minecraft:connection. Its enabled_states reach StartGame as an int bit mask, not
+// as a compound of flags: bit 1 is cardinal_connections, which adds connection_north, _east, _south
+// and _west (bools, in that order: Connection::applyToBlockType in the 1.26.63 client). Bit 2 adds
+// two more states (up and down) that no add-on can enable yet: reported as unknown.
+const connectionTrait = "minecraft:connection"
+
+var connectionStates = []blockProp{
+	{"minecraft:connection_north", []any{uint8(0), uint8(1)}},
+	{"minecraft:connection_east", []any{uint8(0), uint8(1)}},
+	{"minecraft:connection_south", []any{uint8(0), uint8(1)}},
+	{"minecraft:connection_west", []any{uint8(0), uint8(1)}},
 }
 
 const (
@@ -360,6 +379,28 @@ func traitPropsKnown(b protocol.BlockEntry) (out []blockProp, unknown []string) 
 		name, _ := m["name"].(string)
 		enabled, _ := m["enabled_states"].(map[string]any)
 		known := map[string]bool{}
+		if name == connectionTrait {
+			mask, ok := intValue(m["enabled_states"])
+			if !ok && enabled != nil {
+				// A compound of flags, as the add-on's JSON names them.
+				for short, on := range enabled {
+					switch {
+					case !traitOn(on):
+					case short == "cardinal_connections":
+						mask |= 1
+					default:
+						unknown = append(unknown, name+"/"+short)
+					}
+				}
+			}
+			if mask&1 != 0 {
+				out = append(out, connectionStates...)
+			}
+			if mask&^1 != 0 {
+				unknown = append(unknown, fmt.Sprintf("%s/states %#x", name, mask&^1))
+			}
+			continue
+		}
 		if name == multiBlockTrait {
 			known["multi_block"], known["multi_block_part"] = true, true
 			if traitOn(enabled["multi_block"]) || traitOn(enabled["multi_block_part"]) {
@@ -380,7 +421,12 @@ func traitPropsKnown(b protocol.BlockEntry) (out []blockProp, unknown []string) 
 				}
 				parts := make([]any, n)
 				for i := range parts {
-					parts[i] = int32(i)
+					// The client writes the part as a 2-bit int: parts past 3 come out as 0.
+					if i < 4 {
+						parts[i] = int32(i)
+					} else {
+						parts[i] = int32(0)
+					}
 				}
 				out = append(out, blockProp{"minecraft:multi_block_part", parts})
 			}
@@ -629,4 +675,19 @@ func ChunkPaletteIDs(data []byte, n int) ([]uint32, error) {
 		return id
 	})
 	return ids, err
+}
+
+// intValue reads an NBT integer of any width.
+func intValue(v any) (int64, bool) {
+	switch n := v.(type) {
+	case int32:
+		return int64(n), true
+	case int64:
+		return n, true
+	case int16:
+		return int64(n), true
+	case uint8:
+		return int64(n), true
+	}
+	return 0, false
 }
