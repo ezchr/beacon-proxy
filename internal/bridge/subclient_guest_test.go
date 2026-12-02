@@ -48,7 +48,7 @@ func TestSubClientHeaderBothWays(t *testing.T) {
 }
 
 func TestGuestIdentity(t *testing.T) {
-	host := login.IdentityData{XUID: "2535440792904888", DisplayName: "Steve1234", Identity: "00000000-0000-3000-8000-000000000001"}
+	host := login.IdentityData{XUID: "2535400000000003", DisplayName: "Steve1234", Identity: "00000000-0000-3000-8000-000000000001"}
 	a, derived := guestIdentity(host, 1, login.IdentityData{DisplayName: "Player 2"}, false)
 	b, _ := guestIdentity(host, 1, login.IdentityData{}, false)
 	c, _ := guestIdentity(host, 2, login.IdentityData{}, false)
@@ -136,8 +136,8 @@ func TestGuestReadPackets(t *testing.T) {
 // A guest's chat line and skin carry the guest's identity, whatever the console put in them.
 func TestGuestPacketIdentity(t *testing.T) {
 	g := &switchSession{}
-	g.id, _ = guestIdentity(login.IdentityData{XUID: "2535440792904888", DisplayName: "Host"}, 1, login.IdentityData{}, false)
-	_, payload, _ := splitPacket(g.guestPacket(encodePacket(&packet.Text{TextType: packet.TextTypeChat, SourceName: "Player 2", Message: "hi", XUID: "2535440792904888"})))
+	g.id, _ = guestIdentity(login.IdentityData{XUID: "2535400000000003", DisplayName: "Host"}, 1, login.IdentityData{}, false)
+	_, payload, _ := splitPacket(g.guestPacket(encodePacket(&packet.Text{TextType: packet.TextTypeChat, SourceName: "Player 2", Message: "hi", XUID: "2535400000000003"})))
 	var txt packet.Text
 	if decodeInto(&txt, payload) != nil || txt.XUID != g.id.XUID || txt.SourceName != g.id.DisplayName || txt.Message != "hi" {
 		t.Fatalf("text %+v", txt)

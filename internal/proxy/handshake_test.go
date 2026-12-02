@@ -55,7 +55,7 @@ func (p *pipeConn) SetDeadline(time.Time) error      { return nil }
 func (p *pipeConn) SetReadDeadline(time.Time) error  { return nil }
 func (p *pipeConn) SetWriteDeadline(time.Time) error { return nil }
 
-const testXUID = "2535440792904888"
+const testXUID = "2535400000000003"
 
 func testLogin(key *ecdsa.PrivateKey) []byte {
 	identity := login.IdentityData{XUID: testXUID, Identity: uuid.NewString(), DisplayName: "Tester"}
