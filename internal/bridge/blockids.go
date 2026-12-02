@@ -3,6 +3,8 @@ package bridge
 import (
 	"sort"
 
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 )
 
@@ -154,4 +156,16 @@ func syncItemDataID(it *protocol.ItemEntry) {
 	}
 	data["id"] = v
 	it.Data = data
+}
+
+// useUnionBlocks gives a StartGame the union's blocks, numbered in order (not by hashes). Its
+// block checksum goes to 0: the server's checksum is of the server's own palette, and the
+// 1.26.63 client (LegacyClientNetworkHandler::handle(StartGamePacket)) disconnects with
+// "BlockTypeRegistry checksums did not match" when a non-zero checksum differs from its own;
+// 0 skips the check. With on-join servers, a rejoin carrying two servers' add-on blocks always
+// failed that way.
+func useUnionBlocks(sg *packet.StartGame, u *union) {
+	sg.Blocks = u.blocks
+	sg.UseBlockNetworkIDHashes = false
+	sg.ServerBlockStateChecksum = 0
 }

@@ -131,8 +131,7 @@ func (s *switchSession) passGuestToClient(l *link, raw []byte, id uint32, payloa
 		// host's IDs differ between client and server after a move, and the console has one ID space.
 		sg.EntityRuntimeID = l.rw.swapRID(sg.EntityRuntimeID)
 		sg.EntityUniqueID = l.rw.swapUID(sg.EntityUniqueID)
-		sg.Blocks = u.blocks
-		sg.UseBlockNetworkIDHashes = false
+		useUnionBlocks(&sg, u)
 		sg.Experiments = u.exps
 		sg.ExperimentsPreviouslyToggled = len(u.exps) > 0
 		sg.PlayerMovementSettings.RewindHistorySize = u.rewind

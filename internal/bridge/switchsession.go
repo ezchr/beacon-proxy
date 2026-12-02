@@ -595,10 +595,9 @@ func (s *switchSession) join() error {
 	s.cur = l
 	s.mu.Unlock()
 
-	sg.Blocks = u.blocks
 	// The client always numbers blocks by the union's palette: a server numbering by network hashes
 	// (block network id hashes on, as a world a Bedrock client hosts) is renumbered like any other.
-	sg.UseBlockNetworkIDHashes = false
+	useUnionBlocks(&sg, u)
 	sg.Experiments = u.exps
 	sg.PlayerMovementSettings.RewindHistorySize = u.rewind
 	sg.ExperimentsPreviouslyToggled = len(u.exps) > 0
