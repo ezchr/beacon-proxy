@@ -25,7 +25,7 @@ func TestBuiltinClientKind(t *testing.T) {
 		DeviceID: "1b1d4a27-3a0d-4a1d-9a64-2b6c2b0a7f01", SelfSignedID: "6f2c0c1e-2b8b-4e2d-8d0f-0a4f7c9e1d22"}
 	for want, cd := range map[string]login.ClientData{
 		"":             game,
-		"cinnabar":     {DeviceModel: "83DK", ServerAddress: "friend_xuid/2535470912054074", SkinData: "c2tpbg=="},
+		"cinnabar":     {DeviceModel: "83DK", ServerAddress: "friend_xuid/2535400000000002", SkinData: "c2tpbg=="},
 		"prismarinejs": prismarineLogin,
 		"gophertunnel": {ServerAddress: ":0", SkinData: "c2tpbg=="},
 	} {
