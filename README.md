@@ -177,6 +177,36 @@ Beacon remembers, by XUID, which of these servers' packs each player has downloa
 cached, so nothing downloads, and going to those servers needs no rejoin. When a server changes its
 packs, its players rejoin once more the next time they go there, to download the new ones.
 
+### Keeping players' own packs
+
+A server that requires its resource packs also turns off the packs players picked themselves (their
+global resource packs) while they play there. To keep those on, underneath the server's packs, set
+`keep-player-packs = true` on the server:
+
+```toml
+[servers]
+lobby = { address = "127.0.0.1:19133", keep-player-packs = true }
+creative = { address = "127.0.0.1:19135", resource-packs = "on-join", keep-player-packs = true }
+```
+
+Players still have to download the server's packs if the server requires them; only whether their own
+packs stay on changes. Beacon applies it where the server's packs go: a server whose packs every player
+downloads on joining the network sets it for every join (if any such server requires its packs and
+does not keep player packs, they are off everywhere); an `"on-join"` server sets it for the joins that
+go to it. A client takes it at its join, so after a change players get it the next time they join.
+
+### When a server changes its packs
+
+Beacon checks every server's packs when it comes back up and every 10 minutes. A player whose client
+has an older copy of a server's pack joins again (to `rejoin-address`) the next time they go to that
+server, to download the new one; players on other servers are not disturbed. The new list only counts
+once Beacon has downloaded the packs and read the server's new content, so no join gets half of it.
+
+A client never downloads the same pack uuid and version twice. If a server changes a pack without
+raising its version, Beacon serves the new content under a version of its own (written into the pack's
+manifest; the first content keeps the server's version, `network/packs/first.json`) and logs a warning,
+so players download it instead of keeping the old copy. Raising the version yourself is still better.
+
 ### Forwarding: who the player is
 
 Your server only sees Beacon's login, so Beacon also tells it who the player really is. How depends

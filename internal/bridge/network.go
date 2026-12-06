@@ -92,11 +92,18 @@ type Network struct {
 	// live is what Reload can change while players are on: Servers, Try, ForcedHosts, Admins.
 	live atomic.Pointer[liveConfig]
 
-	mu       sync.Mutex
-	content  map[string]*serverContent
-	packs    map[string]*cachedPack // uuid_version -> pack
-	sessions sync.Map               // xuid -> *switchSession
-	fetching map[string]bool
+	mu      sync.Mutex
+	content map[string]*serverContent
+	packs   map[string]*cachedPack // uuid_version -> pack
+	// served holds the packs served under a version of their own (packversion.go), by the key
+	// clients ask for: uuid_<served version>.
+	served map[string]*cachedPack
+	// firstPack is the sha256 (hex) of the first content seen of each uuid_version (packversion.go).
+	firstPack map[string]string
+	sessions  sync.Map // xuid -> *switchSession
+	fetching  map[string]bool
+	// refreshed is when each server's packs were last read (refresh), for refreshIfOld.
+	refreshed map[string]time.Time
 	// requestMode: servers seen sending chunks in sub-chunk request mode (server name -> true).
 	// Geyser never does, Dragonfly does; a client must not request sub-chunks from a server that
 	// doesn't use them (Geyser kicks it: "unused packet SubChunkRequestPacket").
@@ -167,6 +174,12 @@ type ServerConfig struct {
 	// client-side-chunk-generation-enabled. Every other login to it (a move from another server)
 	// says the client can't, and gets all its chunks. See clientgen.go.
 	ClientSideGeneration bool `json:"client_side_generation,omitempty"`
+	// KeepPlayerPacks (keep-player-packs = true in beacon.toml) keeps the players' own global
+	// resource packs on, under this server's packs: the stack is sent with texture_pack_required =
+	// false for this server's packs. Whether the server's packs must be downloaded does not change.
+	// It applies where the server's packs go: to every join for a server whose packs everyone gets,
+	// to the joins for it for a resource-packs = "on-join" server.
+	KeepPlayerPacks bool `json:"keep_player_packs,omitempty"`
 }
 
 // Allows reports whether the player of xuid may join the server.
@@ -233,8 +246,13 @@ type serverContent struct {
 
 type cachedPack struct {
 	info protocol.TexturePackInfo
+	// data is what clients get: the server's zip, or that with served written into its manifest.
 	data []byte
-	hash []byte
+	hash []byte // sha256 of data
+	// srv is the sha256 of the server's own zip, served the version clients are told when it is not
+	// the server's (a pack changed under the same version: packversion.go).
+	srv    [32]byte
+	served string
 }
 
 // contentFiles names the cached packets of a server, in Dir/<server>/.
@@ -254,6 +272,7 @@ func (n *Network) Init() error {
 	}
 	n.content = map[string]*serverContent{}
 	n.packs = map[string]*cachedPack{}
+	n.served = map[string]*cachedPack{}
 	n.fetching = map[string]bool{}
 	try := n.Try
 	if len(try) == 0 {
@@ -283,8 +302,9 @@ func (n *Network) Init() error {
 		if err != nil {
 			continue
 		}
-		sum := sha256.Sum256(data)
-		n.packs[key] = &cachedPack{data: data, hash: sum[:]}
+		n.mu.Lock()
+		n.storePack(key, data)
+		n.mu.Unlock()
 	}
 	return nil
 }
@@ -520,7 +540,7 @@ func (n *Network) record(server string, id uint32, payload []byte) bool {
 		}
 	}
 	if id == packet.IDResourcePacksInfo {
-		go n.fetchPacks(server)
+		n.startFetch(server)
 	}
 	return true
 }
@@ -787,6 +807,9 @@ func (n *Network) makeUnion(variant string) (*union, error) {
 		items:     &packet.ItemRegistry{},
 	}
 	seenPack := map[string]bool{}
+	listed := map[string]string{}   // uuid -> the version packsInfo lists
+	seenFrom := map[string]string{} // uuid -> the server whose copy packsInfo lists
+	disablePlayerPacks := false
 	seenStack := map[string]bool{}
 	seenBlock := map[string]bool{}
 	seenExp := map[string]bool{}
@@ -825,7 +848,6 @@ func (n *Network) makeUnion(variant string) (*union, error) {
 		}
 		packs := !s.NoPacks && (!s.PacksOnJoin || variantHas(variant, s.Name))
 		if p := c.PacksInfo; p != nil && packs {
-			u.packsInfo.ResourcePackRequired = u.packsInfo.ResourcePackRequired || p.ResourcePackRequired
 			u.packsInfo.HasScripts = u.packsInfo.HasScripts || p.HasScripts
 			u.packsInfo.HasAddons = u.packsInfo.HasAddons || p.HasAddons
 			for _, t := range p.TexturePacks {
@@ -842,7 +864,23 @@ func (n *Network) makeUnion(variant string) (*union, error) {
 				// BDS lists a pack with the size of its unpacked folder; the client shows that
 				// in the download prompt. Beacon sends the zip, so show what is downloaded.
 				t.Size = uint64(len(n.packs[key].data))
+				if v := n.packs[key].served; v != "" {
+					t.Version = v // changed under the same version: packversion.go
+				}
+				listed[t.UUID.String()] = t.Version
+				seenFrom[t.UUID.String()] = s.Name
 				u.packsInfo.TexturePacks = append(u.packsInfo.TexturePacks, t)
+			}
+			// The stack's flag turns the player's own global packs off; keep-player-packs keeps
+			// them on, under this server's packs (the download is still required as it was). Only
+			// a server whose packs are in the union counts: one that requires packs but has none
+			// (or whose packs another server already gives) requires nothing and turns nothing off.
+			gives := slices.ContainsFunc(p.TexturePacks, func(t protocol.TexturePackInfo) bool {
+				return seenFrom[t.UUID.String()] == s.Name
+			})
+			if p.ResourcePackRequired && gives {
+				u.packsInfo.ResourcePackRequired = true // the download dialog: download and join, or leave
+				disablePlayerPacks = disablePlayerPacks || !s.KeepPlayerPacks
 			}
 		}
 		if c.PackStack == nil && c.PacksInfo != nil && packs {
@@ -853,7 +891,7 @@ func (n *Network) makeUnion(variant string) (*union, error) {
 				id := t.UUID.String()
 				if !seenStack[id] && seenPack[id] {
 					seenStack[id] = true
-					u.packStack.TexturePacks = append(u.packStack.TexturePacks, protocol.StackResourcePack{UUID: id, Version: t.Version})
+					u.packStack.TexturePacks = append(u.packStack.TexturePacks, protocol.StackResourcePack{UUID: id, Version: listed[id]})
 				}
 			}
 		}
@@ -864,6 +902,12 @@ func (n *Network) makeUnion(variant string) (*union, error) {
 			for _, t := range st.TexturePacks {
 				if !seenStack[t.UUID] && (seenPack[t.UUID] || !isServerPack(c, t.UUID)) {
 					seenStack[t.UUID] = true
+					if v, ok := listed[t.UUID]; ok {
+						// The version the client is given, whatever this stack says: a stack
+						// read at another time than the list, or another server's version of
+						// the pack, would name a pack the client never got.
+						t.Version = v
+					}
 					u.packStack.TexturePacks = append(u.packStack.TexturePacks, t)
 				}
 			}
@@ -938,7 +982,7 @@ func (n *Network) makeUnion(variant string) (*union, error) {
 	if len(u.missing) == len(n.conf().servers) {
 		return nil, errors.New("no server has been joined yet: run backendprobe on each server once")
 	}
-	u.packStack.TexturePackRequired = u.packsInfo.ResourcePackRequired
+	u.packStack.TexturePackRequired = disablePlayerPacks
 	u.packStack.Experiments = u.exps
 	u.packStack.ExperimentsPreviouslyToggled = len(u.exps) > 0
 	b, err := nbtEncode(map[string]any{"idlist": actors})
@@ -1024,42 +1068,66 @@ func (n *Network) dialServer(ctx context.Context, s ServerConfig, protocolID int
 	return c, conn, nil
 }
 
-// fetchPacks downloads the resource packs of a server the relay has not got yet, logging in as a
-// made-up player who never gets past the pack screen (so never joins the world).
+// fetchPacks downloads the resource packs of a server whose pack list a join just showed changed:
+// new packs, and packs changed under the same version. It logs in as a made-up player who never
+// gets past the pack screen (so never joins the world). n.fetching[server] was set by startFetch.
 func (n *Network) fetchPacks(server string) {
-	n.mu.Lock()
-	if n.fetching[server] {
-		n.mu.Unlock()
-		return
-	}
-	n.fetching[server] = true
-	c := n.content[server]
-	var want []protocol.TexturePackInfo
-	if c != nil && c.PacksInfo != nil {
-		for _, t := range c.PacksInfo.TexturePacks {
-			if n.packs[t.UUID.String()+"_"+t.Version] == nil {
-				want = append(want, t)
-			}
-		}
-	}
-	n.mu.Unlock()
 	defer func() {
 		n.mu.Lock()
 		delete(n.fetching, server)
 		n.mu.Unlock()
 	}()
-	if c != nil && c.PacksInfo != nil && len(want) == 0 {
-		return
-	}
-	if _, err := n.downloadPacks(server); err != nil {
+	if _, _, err := n.downloadPacks(server); err != nil {
 		n.Log.Warn("network: could not download resource packs", "server", server, "err", err)
 	}
 }
 
+// startFetch starts fetchPacks for server unless its packs are being read already.
+func (n *Network) startFetch(server string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.fetching[server] {
+		return
+	}
+	n.fetching[server] = true
+	go n.fetchPacks(server)
+}
+
+// refreshIfOld refreshes server when its packs were last read longer than maxAge ago. A join or move
+// to it calls this: a restart quicker than the watcher's look (serverWatchInterval) with a pack
+// changed under the same version shows nowhere else, as the pack list can be the same.
+func (n *Network) refreshIfOld(server string, maxAge time.Duration) {
+	if s := n.server(server); s == nil || s.NoPacks {
+		return
+	}
+	n.mu.Lock()
+	last, busy := n.refreshed[server], n.fetching[server]
+	n.mu.Unlock()
+	if busy || time.Since(last) < maxAge {
+		return
+	}
+	if err := n.refresh(server); err != nil {
+		n.Log.Debug("network: could not read a server's resource packs", "server", server, "err", err)
+	}
+}
+
+// waitFetch waits, up to max, until no download or refresh of server's packs runs.
+func (n *Network) waitFetch(server string, max time.Duration) {
+	for end := time.Now().Add(max); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+		n.mu.Lock()
+		busy := n.fetching[server]
+		n.mu.Unlock()
+		if !busy {
+			return
+		}
+	}
+}
+
 // refresh reads a server's pack list at the pack screen, without joining its world, and downloads
-// any new pack. A changed list means the rest of its content may have changed too, so that is
-// learned again as well: the next player then gets the new packs at login, instead of finding
-// out on reaching the server and having to join again.
+// any new or changed pack. A changed list means the rest of its content may have changed too, so that
+// is learned again, and only then does the new list count: a join in between still gets the old,
+// whole content rather than the new packs with the old stack, blocks and items. The next player
+// then gets the new packs at login, instead of finding out on reaching the server.
 func (n *Network) refresh(server string) error {
 	n.mu.Lock()
 	if n.fetching[server] {
@@ -1068,13 +1136,21 @@ func (n *Network) refresh(server string) error {
 	}
 	n.fetching[server] = true
 	n.mu.Unlock()
-	changed, err := n.downloadPacks(server)
-	n.mu.Lock()
-	delete(n.fetching, server)
-	n.mu.Unlock()
+	defer func() {
+		n.mu.Lock()
+		delete(n.fetching, server)
+		n.mu.Unlock()
+	}()
+	changed, list, err := n.downloadPacks(server)
 	if err != nil {
 		return err
 	}
+	n.mu.Lock()
+	if n.refreshed == nil {
+		n.refreshed = map[string]time.Time{}
+	}
+	n.refreshed[server] = time.Now()
+	n.mu.Unlock()
 	if changed {
 		n.Log.Info("network: a server has new resource packs", "server", server)
 		// The server may still be closing the pack check's connection: give it a moment.
@@ -1083,6 +1159,9 @@ func (n *Network) refresh(server string) error {
 			if err = n.learn(server); err == nil {
 				return nil
 			}
+		}
+		if list != nil {
+			n.record(server, packet.IDResourcePacksInfo, list) // the packs at least
 		}
 		n.Log.Warn("network: could not learn a server's content (retried at the next join)", "server", server, "err", err)
 	}
@@ -1249,22 +1328,25 @@ const (
 	learnerXUID     = "2535400000000003"
 )
 
-// downloadPacks logs in as far as the pack screen, keeps the server's pack list and downloads the
-// packs the relay does not have. It reports whether the list changed.
-func (n *Network) downloadPacks(server string) (changed bool, err error) {
+// downloadPacks logs in as far as the pack screen, reads the server's pack list and downloads the
+// packs the relay does not have, and those whose content changed under the same uuid and version
+// (the hash the server gives for each pack shows it, before any chunk is sent). It does not record
+// the list: refresh learns it with the rest of the server's content, so no join gets the new list
+// with the old stack and blocks. It reports whether the list or a pack changed, and the list.
+func (n *Network) downloadPacks(server string) (changed bool, list []byte, err error) {
 	s := n.server(server)
 	if s == nil {
-		return false, fmt.Errorf("no server %q", server)
+		return false, nil, fmt.Errorf("no server %q", server)
 	}
 	if s.NoPacks {
-		return false, nil // resource-packs = false: nothing of its is served
+		return false, nil, nil // resource-packs = false: nothing of its is served
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	id := login.IdentityData{XUID: packFetcherXUID, DisplayName: "beaconpacks", Identity: "6e327061-636b-3300-8000-000000000002"}
 	c, conn, err := n.dialServer(ctx, *s, s.probeProtocol(), id, ProbeClientData("beaconpacks"), "", "")
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
 	defer conn.Close()
 	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Minute))
@@ -1283,57 +1365,68 @@ func (n *Network) downloadPacks(server string) (changed bool, err error) {
 	for {
 		pks, err := c.ReadPackets()
 		if err != nil {
-			return changed, err
+			return changed, list, err
 		}
 		for _, raw := range pks {
 			pid, payload, err := splitPacket(raw)
 			if err != nil {
-				return changed, err
+				return changed, list, err
 			}
 			switch pid {
 			case packet.IDDisconnect:
 				var pk packet.Disconnect
 				_ = decodeInto(&pk, payload)
-				return changed, fmt.Errorf("disconnected: %s", pk.Message)
+				return changed, list, fmt.Errorf("disconnected: %s", pk.Message)
 			case packet.IDResourcePacksInfo:
 				info = &packet.ResourcePacksInfo{}
 				if err := decodeInto(info, payload); err != nil {
-					return changed, err
+					return changed, list, err
 				}
-				changed = n.record(server, pid, payload)
+				list = slices.Clone(payload)
+				changed = !n.sameContent(server, pid, payload)
+				// Every pack is asked for: the answer's hash tells whether a pack the relay has
+				// is still the same; only new or changed ones are then downloaded.
 				var ids []string
-				n.mu.Lock()
 				for _, t := range info.TexturePacks {
-					key := t.UUID.String() + "_" + t.Version
-					if n.packs[key] == nil && t.DownloadURL == "" {
-						ids = append(ids, key)
+					if t.DownloadURL == "" {
+						ids = append(ids, t.UUID.String()+"_"+t.Version)
 					}
 				}
-				n.mu.Unlock()
 				if len(ids) == 0 {
-					return changed, nil
+					return changed, list, nil
 				}
 				if err := c.WritePacket(&packet.ResourcePackClientResponse{Response: packet.PackResponseSendPacks, PacksToDownload: ids}); err != nil {
-					return changed, err
+					return changed, list, err
 				}
 				got = len(ids)
 			case packet.IDResourcePackStack:
-				return changed, nil // the server had nothing to send
+				return changed, list, nil // the server had nothing to send
 			case packet.IDResourcePackDataInfo:
 				pk := &packet.ResourcePackDataInfo{}
 				if err := decodeInto(pk, payload); err != nil {
-					return changed, err
+					return changed, list, err
+				}
+				key := packKeyOf(pk.UUID, info)
+				n.mu.Lock()
+				have := n.packs[key]
+				n.mu.Unlock()
+				if have != nil && (len(pk.Hash) == 0 || bytes.Equal(have.srv[:], pk.Hash)) {
+					got-- // the same pack as the relay's
+					if got == 0 {
+						return changed, list, nil
+					}
+					continue
 				}
 				downloads[pk.UUID] = &pending{info: pk, data: make([]byte, pk.Size), have: map[uint32]bool{}}
 				for i := uint32(0); i < pk.ChunkCount; i++ {
 					if err := c.WritePacket(&packet.ResourcePackChunkRequest{UUID: pk.UUID, ChunkIndex: int32(i)}); err != nil {
-						return changed, err
+						return changed, list, err
 					}
 				}
 			case packet.IDResourcePackChunkData:
 				var pk packet.ResourcePackChunkData
 				if err := decodeInto(&pk, payload); err != nil {
-					return changed, err
+					return changed, list, err
 				}
 				d := downloads[pk.UUID]
 				if d == nil {
@@ -1343,7 +1436,7 @@ func (n *Network) downloadPacks(server string) (changed bool, err error) {
 					continue
 				}
 				if end := pk.DataOffset + uint64(len(pk.Data)); end > uint64(len(d.data)) {
-					return changed, fmt.Errorf("pack %s: chunk %d ends at %d, past the pack's %d bytes", pk.UUID, pk.ChunkIndex, end, len(d.data))
+					return changed, list, fmt.Errorf("pack %s: chunk %d ends at %d, past the pack's %d bytes", pk.UUID, pk.ChunkIndex, end, len(d.data))
 				}
 				copy(d.data[pk.DataOffset:], pk.Data)
 				d.have[pk.ChunkIndex] = true
@@ -1353,40 +1446,59 @@ func (n *Network) downloadPacks(server string) (changed bool, err error) {
 				}
 				sum := sha256.Sum256(d.data)
 				if len(d.info.Hash) > 0 && !bytes.Equal(sum[:], d.info.Hash) {
-					return changed, fmt.Errorf("pack %s: hash mismatch (%d bytes in %d chunks)", pk.UUID, len(d.data), d.chunks)
+					return changed, list, fmt.Errorf("pack %s: hash mismatch (%d bytes in %d chunks)", pk.UUID, len(d.data), d.chunks)
 				}
-				key := pk.UUID
-				if !strings.Contains(key, "_") {
-					for _, t := range info.TexturePacks {
-						if t.UUID.String() == key {
-							key += "_" + t.Version
-						}
-					}
-				}
+				key := packKeyOf(pk.UUID, info)
 				_ = os.MkdirAll(filepath.Join(n.Dir, "packs"), 0o755)
 				if err := os.WriteFile(filepath.Join(n.Dir, "packs", key+".zip"), d.data, 0o644); err != nil {
-					return changed, err
+					return changed, list, err
 				}
 				n.mu.Lock()
-				n.packs[key] = &cachedPack{data: d.data, hash: sum[:]}
+				replaced := n.packs[key] != nil
+				p := n.storePack(key, d.data)
 				n.contentGen++
 				n.mu.Unlock()
 				n.Log.Info("network: downloaded resource pack", "server", server, "pack", key, "bytes", len(d.data))
+				if replaced {
+					changed = true
+					n.packGen.Add(1)
+					n.onJoinGenOf(server).Add(1)
+					n.Log.Warn("network: a server changed a resource pack but not its version: clients that have the old copy would keep it, so it is served under a version of its own and they download it",
+						"server", server, "pack", key, "servedAs", p.servedKey(key))
+				}
 				got--
 				if got == 0 {
-					return changed, nil
+					return changed, list, nil
 				}
 			}
 		}
 	}
 }
 
+// packKeyOf is the uuid_version key of a pack the server names by id ("uuid_version", or the uuid
+// alone, then with the version info lists it at).
+func packKeyOf(id string, info *packet.ResourcePacksInfo) string {
+	if strings.Contains(id, "_") || info == nil {
+		return id
+	}
+	for _, t := range info.TexturePacks {
+		if t.UUID.String() == id {
+			return id + "_" + t.Version
+		}
+	}
+	return id
+}
+
 // packChunkSize is the size of the pack chunks the relay serves.
 const packChunkSize = 1024 * 128
 
+// pack is the pack a client asks for by key (uuid_version, as the union lists it).
 func (n *Network) pack(key string) *cachedPack {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if p := n.served[key]; p != nil {
+		return p
+	}
 	return n.packs[key]
 }
 

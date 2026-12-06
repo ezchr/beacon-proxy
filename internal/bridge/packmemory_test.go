@@ -59,8 +59,10 @@ func TestTwoOnJoinVariants(t *testing.T) {
 		t.Fatal("join again for packs the client has")
 	}
 	s, _ := packsSession(n, "111", "lulu,skygen")
-	s.onJoinGens = map[string]uint64{"lulu": 0, "skygen": 0}
-	n.onJoinGenOf("skygen").Add(1)
+	s.packKeys = packKeys(u.packsInfo)
+	n.content["skygen"].PacksInfo.TexturePacks[0].Version = "1.0.1" // skygen updates its pack
+	n.packs[skygenPack.String()+"_1.0.1"] = &cachedPack{data: []byte{3}}
+	n.contentGen++
 	if !s.packsOutdated(*n.server("skygen")) || s.packsOutdated(*n.server("lulu")) || s.packsChanged("kits") {
 		t.Fatal("a change to skygen's packs counts for the wrong servers")
 	}

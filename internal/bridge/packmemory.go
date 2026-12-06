@@ -8,6 +8,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/sandertv/gophertunnel/minecraft/protocol"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
 // A client keeps the resource packs it downloaded. packMemory holds, by XUID, the resource-packs =
@@ -54,8 +57,9 @@ func (n *Network) onJoinPrint(server string) string {
 	var keys []string
 	if c.PacksInfo != nil {
 		for _, t := range c.PacksInfo.TexturePacks {
-			if key := t.UUID.String() + "_" + t.Version; n.packs[key] != nil {
-				keys = append(keys, key)
+			key := t.UUID.String() + "_" + t.Version
+			if p := n.packs[key]; p != nil {
+				keys = append(keys, p.servedKey(key)) // the key the client got: changes with the content
 			}
 		}
 	}
@@ -167,14 +171,43 @@ func (n *Network) normVariant(variant string) string {
 	return strings.Join(out, ",")
 }
 
-// packsChanged reports whether the packs server gives this client changed since its login: the
-// on-join server's own when the client took them, the network's shared ones otherwise.
+// packsChanged reports whether server has resource packs this client did not get at its login:
+// a pack server lists that the packs a join would give this client now (its union) hold in another
+// version, or with other content, than the one the client got. Packs only download at a join, so
+// it has to join again for them. Only server's own packs count: a change on another server waits
+// until the player goes there. A pack the union would not give the client (not downloaded, or
+// another server's version of it comes first) never counts, so joining again always ends it.
 func (s *switchSession) packsChanged(server string) bool {
-	if s.onJoinGens == nil {
-		return s.n.packGenFor(s.packsFor) != s.packGen
+	if s.packKeys == nil {
+		return false // a stand-in session: no client
 	}
-	if g, ok := s.onJoinGens[strings.ToLower(server)]; ok {
-		return s.n.onJoinGenOf(server).Load() != g
+	u, err := s.n.buildUnion(s.packsFor)
+	if err != nil {
+		return false
 	}
-	return s.n.packGen.Load() != s.baseGen
+	now := packKeys(u.packsInfo)
+	s.n.mu.Lock()
+	var list []protocol.TexturePackInfo
+	if c := s.n.content[server]; c != nil && c.PacksInfo != nil {
+		list = c.PacksInfo.TexturePacks
+	}
+	s.n.mu.Unlock()
+	for _, t := range list {
+		id := t.UUID.String()
+		if k, ok := now[id]; ok && k != s.packKeys[id] {
+			return true
+		}
+	}
+	return false
+}
+
+// packKeys is the packs of a pack list by uuid: uuid -> uuid_version.
+func packKeys(pi *packet.ResourcePacksInfo) map[string]string {
+	m := map[string]string{}
+	if pi != nil {
+		for _, t := range pi.TexturePacks {
+			m[t.UUID.String()] = t.UUID.String() + "_" + t.Version
+		}
+	}
+	return m
 }

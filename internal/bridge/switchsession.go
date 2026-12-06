@@ -49,6 +49,9 @@ type switchSession struct {
 	// (in packsFor) at this login: a change to one only matters on its own server (packsChanged).
 	baseGen    uint64
 	onJoinGens map[string]uint64
+	// packKeys is the resource packs the client got at its login, uuid -> uuid_version as listed
+	// (packsChanged). nil for a stand-in session.
+	packKeys map[string]string
 	// loginServer is the server whose StartGame the client got (set by join, before any move): the
 	// only one that may leave chunks to the client to build (clientgen.go).
 	loginServer string
@@ -404,21 +407,27 @@ func (s *switchSession) sendClient(pks ...packet.Packet) {
 	}
 }
 
-// record keeps what a server sent at a join or move (Network.record). Resource packs newer than
-// the ones this client logged in with mean it has the old ones (packs only download at a join),
-// however the relay learned of them: it is sent to join again, once, to download them. Other
-// changes keep it relayed (items are renumbered per server, and new entities come with new packs).
+// record keeps what a server sent at a join or move (Network.record). A pack list showing packs
+// this client did not get at its login (packsChanged: packs only download at a join) sends it to
+// join again, once, to download them, landing back on server. That is checked once any download
+// of the new packs is done, so the join again gets them. Other changes keep it relayed (items are
+// renumbered per server, and new entities come with new packs).
 func (s *switchSession) record(server string, id uint32, payload []byte) {
 	s.n.record(server, id, payload)
-	if id != packet.IDResourcePacksInfo && id != packet.IDResourcePackStack {
+	if id != packet.IDResourcePacksInfo || s.rejoining.Load() {
 		return
 	}
-	if !s.packsChanged(server) || !s.rejoining.CompareAndSwap(false, true) {
-		return
-	}
-	s.log.Info("network: server has new resource packs, the player joins again to download them", "server", server)
-	s.n.rememberRejoin(s.id.XUID, server)
-	go s.rejoin("The server just updated.\nJoin again to play.", 3*time.Second)
+	go func() {
+		defer s.recoverSession("record")
+		s.n.refreshIfOld(server, 10*time.Second)
+		s.n.waitFetch(server, 30*time.Second)
+		if s.ctx.Err() != nil || !s.packsChanged(server) || !s.rejoining.CompareAndSwap(false, true) {
+			return
+		}
+		s.log.Info("network: server has new resource packs, the player joins again to download them", "server", server)
+		s.n.rememberRejoin(s.id.XUID, server)
+		s.rejoin("The server just updated.\nJoin again to play.", 3*time.Second)
+	}()
 }
 
 // packRejoin sends the player to join again to go to server, a resource-packs = "on-join" server
@@ -526,6 +535,11 @@ func (s *switchSession) join() error {
 		s.log.Warn("network: some servers were never joined, their content is missing for this player", "servers", u.missing)
 	}
 	s.log.Info("network: resource packs for this join", "packs", len(u.packsInfo.TexturePacks), "onJoinPacksOf", s.packsFor)
+	if s.host != nil {
+		s.packKeys = s.host.packKeys // what the console has
+	} else {
+		s.packKeys = packKeys(u.packsInfo)
+	}
 	s.palette = u.palette
 	s.ptUnion = u
 	// The player joins the first server in order that answers with a world; the others are tried in
@@ -1547,9 +1561,11 @@ func serverNames(servers []ServerConfig) []string {
 }
 
 // packsOutdated reports whether moving to server needs new resource packs first: the client got
-// server's on-join packs at its login, and the server has changed them since.
+// server's packs at its login (every server's but on-join ones it did not join for), and the server
+// has changed them since (packsChanged). Without them the player would play the server with the old
+// packs, so they join again on the way there instead.
 func (s *switchSession) packsOutdated(server ServerConfig) bool {
-	if !variantHas(s.packsFor, server.Name) {
+	if server.NoPacks || server.PacksOnJoin && !variantHas(s.packsFor, server.Name) {
 		return false
 	}
 	return s.packsChanged(server.Name)
