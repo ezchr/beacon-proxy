@@ -109,3 +109,25 @@ Beacon can send Xbox invites to the world: to the players [`beacon scrape`](scra
 
 Send invites sparingly: Xbox Live rate-limits them, and accounts that send too many can be
 restricted.
+
+## Hosting behind a home router (no open ports)
+
+Tested 2026-12-06 with Beacon (relay mode, backend on 127.0.0.1) on a home PC with no ports forwarded:
+
+- Beacon asks Xbox for ICE servers (`Signaling_TurnAuth_v1_0` over messaging signaling) and gathers
+  with them, so its answer carries `srflx` candidates (its public address from Microsoft's STUN).
+- A player on another network (a public-IP server) joined from the Friends tab: ICE connected on
+  Beacon's outbound check (the far side saw Beacon as `prflx`), no forwarding needed. A LAN player
+  connected over `host` candidates.
+- No `relay` candidates are gathered: the Xbox answer lists `stun:` and `turn:relay.communication.microsoft.com:3478`,
+  but pion/go-nethernet produced no TURN allocation (a relay-only test dialer gathered zero
+  candidates and timed out). So a join where both sides sit behind symmetric NAT/CGNAT only works if
+  the player's own game gets a TURN relay (the Windows game does use Microsoft TURN).
+- The messaging id (PmsgId) is not stable: every sign-in (each Beacon start) gets a new one from the
+  `pmid` claim of a fresh MC token, also for the same token file.
+- Relayless mode behind a home router: the backend answers itself, and BDS (26.65) and Geyser's
+  built-in signaling offer only `host` candidates (no STUN). A player with a public address still
+  gets in (the backend's check punches out), but a player behind NAT is only given private
+  addresses. Relay mode is the one that works behind a closed router; for relayless, forward the
+  backend's UDP port and publish it (BDS `server-udp-ports=<public ip>:<port>:<port>`, Geyser
+  `-DgeyserAdvertiseAddresses`).
