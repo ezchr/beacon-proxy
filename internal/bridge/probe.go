@@ -201,7 +201,7 @@ func (sp *backendSpawn) report(pool packet.Pool) *ProbeReport {
 		rep.BiomeCount = len(sp.Biomes.BiomeDefinitions)
 	}
 	if p := sp.PacksInfo; p != nil {
-		rep.PacksRequired = p.TexturePackRequired
+		rep.PacksRequired = p.ResourcePackRequired
 		for _, t := range p.TexturePacks {
 			rep.Packs = append(rep.Packs, fmt.Sprintf("%s_%s (%d bytes)", t.UUID, t.Version, t.Size))
 		}

@@ -825,7 +825,7 @@ func (n *Network) makeUnion(variant string) (*union, error) {
 		}
 		packs := !s.NoPacks && (!s.PacksOnJoin || variantHas(variant, s.Name))
 		if p := c.PacksInfo; p != nil && packs {
-			u.packsInfo.TexturePackRequired = u.packsInfo.TexturePackRequired || p.TexturePackRequired
+			u.packsInfo.ResourcePackRequired = u.packsInfo.ResourcePackRequired || p.ResourcePackRequired
 			u.packsInfo.HasScripts = u.packsInfo.HasScripts || p.HasScripts
 			u.packsInfo.HasAddons = u.packsInfo.HasAddons || p.HasAddons
 			for _, t := range p.TexturePacks {
@@ -938,7 +938,7 @@ func (n *Network) makeUnion(variant string) (*union, error) {
 	if len(u.missing) == len(n.conf().servers) {
 		return nil, errors.New("no server has been joined yet: run backendprobe on each server once")
 	}
-	u.packStack.TexturePackRequired = u.packsInfo.TexturePackRequired
+	u.packStack.TexturePackRequired = u.packsInfo.ResourcePackRequired
 	u.packStack.Experiments = u.exps
 	u.packStack.ExperimentsPreviouslyToggled = len(u.exps) > 0
 	b, err := nbtEncode(map[string]any{"idlist": actors})
