@@ -1,9 +1,9 @@
 package bridge
 
 import (
+	"fmt"
 	"log/slog"
 	"net"
-	"fmt"
 	"sort"
 	"strings"
 	"sync"
