@@ -83,7 +83,11 @@ func TestSameVersionPackChangeGetsItsOwnVersion(t *testing.T) {
 	if p2.served == "" || p2.served == "1.0.0" {
 		t.Fatalf("changed content served as %q", p2.served)
 	}
-	if got := zipManifestVersion(t, p2.data); len(got) != 3 || got[2].(float64) < 50000 || got[2].(float64) > 65535 {
+	p2data, err := p2.chunk(0, p2.length())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := zipManifestVersion(t, p2data); len(got) != 3 || got[2].(float64) < 50000 || got[2].(float64) > 65535 {
 		t.Fatalf("manifest version %v, served %s", got, p2.served)
 	}
 	u = unionPacks(t, n, "")
@@ -91,8 +95,8 @@ func TestSameVersionPackChangeGetsItsOwnVersion(t *testing.T) {
 	for _, tp := range u.packsInfo.TexturePacks {
 		if tp.UUID == kitsPack {
 			listed = tp.Version
-			if tp.Size != uint64(len(p2.data)) {
-				t.Fatalf("size %d, served zip %d", tp.Size, len(p2.data))
+			if tp.Size != uint64(p2.length()) {
+				t.Fatalf("size %d, served zip %d", tp.Size, p2.length())
 			}
 		}
 	}

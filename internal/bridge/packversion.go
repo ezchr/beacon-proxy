@@ -65,6 +65,7 @@ func (n *Network) storePack(key string, data []byte) *cachedPack {
 			p.data, p.hash, p.served = d, h[:], v
 		}
 	}
+	n.packToDisk(p)
 	if old := n.packs[key]; old != nil && old.served != "" {
 		delete(n.served, uuid+"_"+old.served)
 	}
@@ -218,4 +219,52 @@ func (n *Network) sameContent(server string, id uint32, payload []byte) bool {
 		return false
 	}
 	return sha256.Sum256(old) == sum || fingerprint(id, old) == fingerprint(id, payload)
+}
+
+// packToDisk moves p's bytes into a file of the data folder, packs/served/<sha256>.zip, which
+// clients' chunks are then read from (cachedPack.chunk). Without a data folder, or when the file
+// cannot be written, p keeps them in memory.
+func (n *Network) packToDisk(p *cachedPack) {
+	if n.Dir == "" || p.data == nil {
+		return
+	}
+	dir := filepath.Join(n.Dir, "packs", "served")
+	path := filepath.Join(dir, hex.EncodeToString(p.hash)+".zip")
+	if st, err := os.Stat(path); err != nil || st.Size() != int64(len(p.data)) {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return
+		}
+		tmp := path + ".tmp"
+		if err := os.WriteFile(tmp, p.data, 0o644); err != nil {
+			return
+		}
+		if err := os.Rename(tmp, path); err != nil {
+			return
+		}
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return
+	}
+	p.f, p.size, p.data = f, len(p.data), nil
+}
+
+// length is the size of the pack clients get.
+func (p *cachedPack) length() int {
+	if p.f != nil {
+		return p.size
+	}
+	return len(p.data)
+}
+
+// chunk is the pack's bytes from off up to end (end <= length()).
+func (p *cachedPack) chunk(off, end int) ([]byte, error) {
+	if p.f == nil {
+		return p.data[off:end], nil
+	}
+	b := make([]byte, end-off)
+	if _, err := p.f.ReadAt(b, int64(off)); err != nil {
+		return nil, err
+	}
+	return b, nil
 }

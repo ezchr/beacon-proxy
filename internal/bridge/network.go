@@ -247,7 +247,13 @@ type serverContent struct {
 type cachedPack struct {
 	info protocol.TexturePackInfo
 	// data is what clients get: the server's zip, or that with served written into its manifest.
+	// With a data folder it is nil and the bytes are in f (size of them): a pack is read chunk by
+	// chunk as clients ask for it instead of every server's packs being held in memory (Beacon
+	// sat at 700 MB with nobody on, 1.3 GB at its peak, 2026-12-08). The operating system's file
+	// cache keeps a pack many players download in memory anyway, and frees it when it is needed.
 	data []byte
+	f    *os.File
+	size int
 	hash []byte // sha256 of data
 	// srv is the sha256 of the server's own zip, served the version clients are told when it is not
 	// the server's (a pack changed under the same version: packversion.go).
@@ -863,7 +869,7 @@ func (n *Network) makeUnion(variant string) (*union, error) {
 				t.DownloadURL = ""
 				// BDS lists a pack with the size of its unpacked folder; the client shows that
 				// in the download prompt. Beacon sends the zip, so show what is downloaded.
-				t.Size = uint64(len(n.packs[key].data))
+				t.Size = uint64(n.packs[key].length())
 				if v := n.packs[key].served; v != "" {
 					t.Version = v // changed under the same version: packversion.go
 				}

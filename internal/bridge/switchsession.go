@@ -667,8 +667,8 @@ func (s *switchSession) packScreen(u *union) error {
 						}
 						s.sendClient(&packet.ResourcePackDataInfo{
 							UUID: key, DataChunkSize: packChunkSize,
-							ChunkCount: uint32((len(p.data) + packChunkSize - 1) / packChunkSize),
-							Size:       uint64(len(p.data)), Hash: p.hash, PackType: packet.ResourcePackTypeResources,
+							ChunkCount: uint32((p.length() + packChunkSize - 1) / packChunkSize),
+							Size:       uint64(p.length()), Hash: p.hash, PackType: packet.ResourcePackTypeResources,
 						})
 					}
 				case packet.PackResponseAllPacksDownloaded:
@@ -686,11 +686,15 @@ func (s *switchSession) packScreen(u *union) error {
 					return fmt.Errorf("client asked for a chunk of unknown pack %s", pk.UUID)
 				}
 				off := int(pk.ChunkIndex) * packChunkSize
-				if off < 0 || off >= len(p.data) {
+				if off < 0 || off >= p.length() {
 					return fmt.Errorf("pack %s chunk %d out of range", pk.UUID, pk.ChunkIndex)
 				}
-				end := min(off+packChunkSize, len(p.data))
-				s.sendClient(&packet.ResourcePackChunkData{UUID: pk.UUID, ChunkIndex: uint32(pk.ChunkIndex), DataOffset: uint64(off), Data: p.data[off:end]})
+				end := min(off+packChunkSize, p.length())
+				data, err := p.chunk(off, end)
+				if err != nil {
+					return fmt.Errorf("pack %s chunk %d: %w", pk.UUID, pk.ChunkIndex, err)
+				}
+				s.sendClient(&packet.ResourcePackChunkData{UUID: pk.UUID, ChunkIndex: uint32(pk.ChunkIndex), DataOffset: uint64(off), Data: data})
 			case packet.IDClientCacheStatus:
 				// Backends are always told the client has no blob cache (see openLink).
 			}
