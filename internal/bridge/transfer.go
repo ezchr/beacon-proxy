@@ -571,7 +571,9 @@ func (t *transfer) phase1Done(s *switchSession) {
 }
 
 // spawnGroundWait is the longest a player stays frozen at the spawn waiting for the ground there.
-const spawnGroundWait = 8 * time.Second
+// 20 s: a client still busy (big add-on packs just loaded) took over 8 s for a heavy server s spawn
+// terrain, and the dimension-transfer fallback then got the player kicked (flat, 2026-12-08).
+const spawnGroundWait = 20 * time.Second
 
 // phase2Done: the client is in the new world. Put it at the spawn and unfreeze it.
 //
