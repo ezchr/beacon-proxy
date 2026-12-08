@@ -3,6 +3,8 @@ package bridge
 import (
 	"log/slog"
 	"net"
+	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -270,4 +272,33 @@ func abortLogin(conn net.Conn) {
 	} else {
 		_ = conn.Close()
 	}
+}
+
+// packetKinds names the packet ids in pks with their counts, most first (at most 8), for the
+// packet rate limit's log line: what a client sent when it was cut off.
+func packetKinds(pks [][]byte) string {
+	counts := map[uint32]int{}
+	for _, b := range pks {
+		var id uint32
+		for i, shift := 0, uint(0); i < len(b) && i < 5; i, shift = i+1, shift+7 {
+			id |= uint32(b[i]&0x7f) << shift
+			if b[i]&0x80 == 0 {
+				break
+			}
+		}
+		counts[id&0x3ff]++
+	}
+	ids := make([]uint32, 0, len(counts))
+	for id := range counts {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return counts[ids[i]] > counts[ids[j]] })
+	var sb strings.Builder
+	for i, id := range ids {
+		if i == 8 {
+			break
+		}
+		fmt.Fprintf(&sb, "%d:%d ", id, counts[id])
+	}
+	return strings.TrimSpace(sb.String())
 }

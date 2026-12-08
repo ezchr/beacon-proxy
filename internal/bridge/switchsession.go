@@ -1038,7 +1038,7 @@ func (s *switchSession) readClient() {
 			pks = s.routeSubClients(pks) // split-screen players' packets go to their own sessions
 		}
 		if s.packets.over(len(pks)) {
-			s.log.Warn("player disconnected: packet rate limit", "packets", len(pks))
+			s.log.Warn("player disconnected: packet rate limit", "packets", len(pks), "kinds", packetKinds(pks))
 			s.disconnect(tooManyPacketsMessage)
 			return
 		}
