@@ -702,6 +702,12 @@ func (s *switchSession) packScreen(u *union) error {
 // reports StartGame by closing l.started.
 // joining: a first join (join), whose StartGame the client gets.
 func (s *switchSession) openLink(server ServerConfig, joining bool) (*link, error) {
+	// allowed is about players and checked here, where every player's link is dialed. Beacon's
+	// own probes (learn, packs) dial a private server too: without its packs and content its
+	// players got no packs (flat, admins only: packs=0).
+	if !server.Allows(s.id.XUID) {
+		return nil, fmt.Errorf("%s is private", server.Name)
+	}
 	ctx, cancel := context.WithTimeout(s.ctx, backendDialTimeout)
 	defer cancel()
 	c, conn, err := s.n.dialServer(ctx, server, server.backendProtocol(s.proto), s.id, s.backendClientData(server, joining), s.conn.RemoteAddr().String(), s.backendLoginToken())
