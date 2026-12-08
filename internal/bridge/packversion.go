@@ -65,7 +65,7 @@ func (n *Network) storePack(key string, data []byte) *cachedPack {
 			p.data, p.hash, p.served = d, h[:], v
 		}
 	}
-	n.packToDisk(p)
+	n.packToDisk(key, p)
 	if old := n.packs[key]; old != nil && old.served != "" {
 		delete(n.served, uuid+"_"+old.served)
 	}
@@ -221,12 +221,25 @@ func (n *Network) sameContent(server string, id uint32, payload []byte) bool {
 	return sha256.Sum256(old) == sum || fingerprint(id, old) == fingerprint(id, payload)
 }
 
-// packToDisk moves p's bytes into a file of the data folder, packs/served/<sha256>.zip, which
-// clients' chunks are then read from (cachedPack.chunk). Without a data folder, or when the file
+// packToDisk moves p's bytes into a file of the data folder: the server's own packs/<key>.zip when
+// clients get it unchanged, else packs/served/<sha256>.zip. Clients' chunks are then read from it
+// (cachedPack.chunk). Without a data folder, or when the file
 // cannot be written, p keeps them in memory.
-func (n *Network) packToDisk(p *cachedPack) {
+func (n *Network) packToDisk(key string, p *cachedPack) {
 	if n.Dir == "" || p.data == nil {
 		return
+	}
+	// The server's own zip, packs/<key>.zip, when clients get it unchanged: no second copy.
+	if p.served == "" {
+		own := filepath.Join(n.Dir, "packs", key+".zip")
+		if st, err := os.Stat(own); err == nil && st.Size() == int64(len(p.data)) {
+			if b, err := os.ReadFile(own); err == nil && sha256.Sum256(b) == p.srv {
+				if f, err := os.Open(own); err == nil {
+					p.f, p.size, p.data = f, len(p.data), nil
+					return
+				}
+			}
+		}
 	}
 	dir := filepath.Join(n.Dir, "packs", "served")
 	path := filepath.Join(dir, hex.EncodeToString(p.hash)+".zip")
