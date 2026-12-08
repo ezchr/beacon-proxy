@@ -27,7 +27,7 @@ func TestJoinOrder(t *testing.T) {
 		"https://pvp.example.com:19132":  {"pvp", "lobby"},
 		"pvp.example.com":                {"pvp", "lobby"},
 	} {
-		if got := names(n.joinOrder(2225, typed)); !slices.Equal(got, want) {
+		if got := names(n.joinOrder(2259, typed)); !slices.Equal(got, want) {
 			t.Errorf("%q: got %v, want %v", typed, got, want)
 		}
 	}
@@ -84,7 +84,7 @@ func TestWithFirstServer(t *testing.T) {
 		"nope":   {"pvp"},
 		"old":    {"pvp"}, // does not take this client's version
 	} {
-		if got := names(n.withFirstServer(n.joinOrder(2225, ""), first, 2225)); !slices.Equal(got, want) {
+		if got := names(n.withFirstServer(n.joinOrder(2259, ""), first, 2259)); !slices.Equal(got, want) {
 			t.Errorf("first %q: got %v, want %v", first, got, want)
 		}
 	}

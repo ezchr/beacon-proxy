@@ -107,7 +107,7 @@ func TestBroadcastProtocolOverride(t *testing.T) {
 	if c := (BroadcastConfig{Name: "b"}).forBroadcast(cfg); c.Protocol != 2193 || c.Version != "1.26.51" {
 		t.Fatalf("inherited %d %q", c.Protocol, c.Version)
 	}
-	if c := (BroadcastConfig{Name: "b", Protocol: 2225, Version: "1.26.60"}).forBroadcast(cfg); c.Protocol != 2225 || c.Version != "1.26.60" {
+	if c := (BroadcastConfig{Name: "b", Protocol: 2259, Version: "1.26.70"}).forBroadcast(cfg); c.Protocol != 2259 || c.Version != "1.26.70" {
 		t.Fatalf("override %d %q", c.Protocol, c.Version)
 	}
 }

@@ -49,7 +49,7 @@ func main() {
 	addr := flag.String("relay", "http://127.0.0.1:19190", "relay direct-IP signaling address")
 	tokenFile := flag.String("token", "token.json", "token.json of the Xbox account to join as")
 	route := flag.String("route", "paper,dragonfly", "servers to move to, in order, with /server")
-	proto := flag.Int("protocol", int(protocol.CurrentProtocol), "protocol version to join with (2225 = 1.26.60)")
+	proto := flag.Int("protocol", int(protocol.CurrentProtocol), "protocol version to join with (2259 = 1.26.70)")
 	stay := flag.Duration("stay", 12*time.Second, "time on each server")
 	flag.Parse()
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))

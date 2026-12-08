@@ -55,7 +55,7 @@ a restart (`mode`, `bind`, `motd`, accounts and so on).
 
 ## Game versions
 
-Each Beacon release serves one Bedrock version (this one: 1.26.60), and your servers run that same
+Each Beacon release serves one Bedrock version (this one: 1.26.70), and your servers run that same
 version. Players on another version get a message saying which version the server takes, instead
 of a broken join.
 

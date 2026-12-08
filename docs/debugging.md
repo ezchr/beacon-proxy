@@ -31,7 +31,7 @@ happens on one device or version. It also gives everything from their login, and
 a picture beside the log (`packets-...-Steve.png`):
 
 ```
-# player Steve xuid=2535400000000000 ip=203.0.113.7 device=Android model="SM-G991B" version=1.26.60
+# player Steve xuid=2535400000000000 ip=203.0.113.7 device=Android model="SM-G991B" version=1.26.70
 ```
 
 ## Commands

@@ -21,7 +21,7 @@ import (
 // number most blocks differently, and the relay renumbers between them.
 
 // vanillaBlockStates is every vanilla block state of the relay's protocol, in order, as network
-// NBT (Dragonfly's block_states.nbt for 1.26.60). It must be updated with the protocol version.
+// NBT (Dragonfly's block_states.nbt for 1.26.70). It must be updated with the protocol version.
 //
 //go:embed block_states.nbt
 var vanillaBlockStates []byte

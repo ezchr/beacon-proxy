@@ -199,7 +199,7 @@ type serverListProvider struct {
 
 // serverListEntry is the shape real BDS serves, confirmed against a live 1.26.50.5 instance:
 //
-//	{"name":"...","protocol":2225,"version":"1.26.60","level":"...","players":2,"maxPlayers":30,"gameType":0}
+//	{"name":"...","protocol":2259,"version":"1.26.70","level":"...","players":2,"maxPlayers":30,"gameType":0}
 type serverListEntry struct {
 	Name       string `json:"name"`
 	Protocol   int32  `json:"protocol"`

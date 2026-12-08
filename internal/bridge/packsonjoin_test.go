@@ -238,7 +238,7 @@ func TestClosedServerRefused(t *testing.T) {
 	if slices.Contains(n.serverNamesFor("222"), "skygen") || !slices.Contains(n.serverNamesFor("111"), "skygen") {
 		t.Fatalf("suggestions: %v / %v", n.serverNamesFor("222"), n.serverNamesFor("111"))
 	}
-	order := allowedServers(n.withFirstServer(n.joinOrder(2225, ""), "skygen", 2225), "222")
+	order := allowedServers(n.withFirstServer(n.joinOrder(2259, ""), "skygen", 2259), "222")
 	if slices.ContainsFunc(order, func(s ServerConfig) bool { return s.Name == "skygen" }) {
 		t.Fatalf("a join again to the closed server kept it in order: %v", serverNames(order))
 	}
