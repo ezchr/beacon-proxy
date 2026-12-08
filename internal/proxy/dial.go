@@ -41,39 +41,29 @@ func (conn *ProxyConn) Login(clientData login.ClientData, session *session.Sessi
 	defer cancel()
 	key, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 
-	xsts, err := session.LegacyMultiplayerXBL(context.Background())
-	if err != nil {
-		return err
-	}
-
-	var chainData string
-
-	chainData, err = authChain(ctx, xsts, key)
-	if err != nil {
-		return &net.OpError{Op: "dial", Net: "minecraft", Err: err}
-	}
-	identityData, err := readChainIdentityData([]byte(chainData))
-	if err != nil {
-		return &net.OpError{Op: "dial", Net: "minecraft", Err: err}
-	}
-
-	conn.clientData = clientData
 	conn.privateKey = key
 
 	newTok, err := session.MultiplayerToken(context.Background(), &key.PublicKey)
 	if err != nil {
 		return err
 	}
+	identityData, err := login.TokenIdentityData(newTok)
+	if err != nil {
+		return &net.OpError{Op: "dial", Net: "minecraft", Err: err}
+	}
+	conn.clientData = VanillaClientData(clientData, identityData.XUID)
 
 	oidcV, err := oidcVerifier(context.Background())
 	if err != nil {
 		return err
 	}
 
-	request := login.Encode(chainData, conn.clientData, key, newTok, false)
-	identityData, _, _, _ = login.Parse(request, oidcV)
-	// If we got the identity data from Minecraft auth, we need to make sure we set it in the Conn too, as
-	// we are not aware of the identity data ourselves yet.
+	// The login the 1.26.x game sends: only AuthenticationType and Token (no legacy chain), and the
+	// client data token written by Json::FastWriter with the game's key set (the fork's ClientLogin path).
+	request := login.EncodeToken(conn.clientData, key, newTok)
+	if parsed, _, _, err := login.Parse(request, oidcV); err == nil {
+		identityData = parsed
+	}
 	conn.identityData = identityData
 	conn.loginPk = &packet.Login{ConnectionRequest: request, ClientProtocol: protocol}
 
@@ -90,6 +80,18 @@ func (conn *ProxyConn) Login(clientData login.ClientData, session *session.Sessi
 	err = conn.ReadLoop()
 	done <- struct{}{}
 	return err
+}
+
+// VanillaClientData returns cd the way the game would send it for the account xuid: no PlayFabId (the
+// game sends it only in the token), DeviceId, ClientRandomId and SelfSignedId stable for the account
+// (derived from its XUID, as a device keeps them across joins) and the platform's defaults filled.
+func VanillaClientData(cd login.ClientData, xuid string) login.ClientData {
+	cd.PlayFabID = ""
+	if xuid != "" {
+		cd.DeviceID, cd.ClientRandomID, cd.SelfSignedID = cd.StableClientValues([]byte("beacon-login:" + xuid))
+	}
+	cd.FillPlatformDefaults()
+	return cd
 }
 
 // ForwardIdentity logs in to a downstream server on behalf of a player who has already been

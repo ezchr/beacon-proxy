@@ -96,7 +96,7 @@ func joinBackend(c *proxy.ProxyConn, chunkRadius int32, timeout time.Duration) (
 				if err := decodeInto(sp.StartGame, payload); err != nil {
 					return sp, err
 				}
-				if err := c.WritePacket(&packet.RequestChunkRadius{ChunkRadius: chunkRadius, MaxChunkRadius: uint8(min(chunkRadius, 255))}); err != nil {
+				if err := c.WritePacket(&packet.RequestChunkRadius{ChunkRadius: chunkRadius, MaxChunkRadius: gameMaxChunkRadius}); err != nil {
 					return sp, err
 				}
 			case packet.IDItemRegistry:
@@ -218,3 +218,7 @@ func encodePacket(pk packet.Packet) []byte {
 	pk.Marshal(protocol.NewWriter(b, 0))
 	return b.Bytes()
 }
+
+// gameMaxChunkRadius is the RequestChunkRadius maximum the bots send: the game sends its device cap,
+// clamp(getMaxChunkBuildRadius(), 5, 28), which is 5 to 25 on Android (the bots' DeviceOS).
+const gameMaxChunkRadius = 25
