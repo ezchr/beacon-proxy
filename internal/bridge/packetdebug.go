@@ -3,6 +3,7 @@ package bridge
 import (
 	"bufio"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -90,6 +91,13 @@ type debugFilter struct {
 	from   string          // "client" or "server": only what they send
 	server string          // only on this server
 	has    string          // lower case: only packets with this in them
+	// sent also logs what Beacon writes to each side after its changes (to-client, to-server).
+	sent bool
+	// json writes JSON lines (.jsonl) with every packet's contents instead of text; raw adds each
+	// payload as hex (not for debugSecret packets).
+	json, raw bool
+	// nolimit drops the time and size limits, for runs without a console (BEACON_DEBUG).
+	nolimit bool
 }
 
 // debugParse reads the words after the player. It returns what it can't read.
@@ -100,6 +108,14 @@ func debugParse(words []string, f *debugFilter) string {
 		switch {
 		case l == "quiet":
 			f.quiet = true
+		case l == "sent":
+			f.sent = true
+		case l == "json":
+			f.json = true
+		case l == "raw":
+			f.json, f.raw = true, true
+		case l == "nolimit":
+			f.nolimit = true
 		case l == "client" || l == "server":
 			f.from = l
 		case strings.HasPrefix(l, "on:") && len(l) > 3:
@@ -149,11 +165,16 @@ func (s *switchSession) debugPacket(dir string, hdr uint32, id uint32, payload [
 	case len(d.types) > 0 && !d.types[name],
 		d.skip[name],
 		d.quiet && len(d.types) == 0 && debugNoisy[name],
-		d.from != "" && d.from != dir:
+		d.from != "" && d.from != dir,
+		!d.sent && strings.HasPrefix(dir, "to-"):
 		return
 	}
 	server := s.serverName()
 	if d.server != "" && !strings.EqualFold(d.server, server) {
+		return
+	}
+	if d.json {
+		s.debugJSON(d, dir, hdr, id, name, server, payload)
 		return
 	}
 	// Contents for one player or chosen packets: everything from everyone would be too much.
@@ -165,9 +186,13 @@ func (s *switchSession) debugPacket(dir string, hdr uint32, id uint32, payload [
 		return
 	}
 	if _, seen := d.seen.LoadOrStore(s.id.XUID+s.id.DisplayName, true); !seen {
-		d.write(s.debugWho(), false)
-		d.write(s.debugLogin(), false)
-		d.write(s.debugSkin(d), false)
+		for _, l := range []string{s.debugWho(), s.debugLogin(), s.debugSkin(d)} {
+			if d.json {
+				b, _ := json.Marshal(map[string]string{"note": l})
+				l = string(b)
+			}
+			d.write(l, false)
+		}
 	}
 	line := fmt.Sprintf("%s  %-16s %-8s %-6s hdr=%#05x b10=%d b12=%d %-28s %6d B", time.Now().Format("15:04:05.000"), s.id.DisplayName, server, dir, hdr, (hdr>>10)&3, (hdr>>12)&3, name, len(payload))
 	if contents != "" {
@@ -345,7 +370,7 @@ func (d *debugRun) write(line string, count bool) {
 	if count {
 		d.lines++
 	}
-	over := d.written >= debugMaxBytes
+	over := d.written >= debugMaxBytes && !d.nolimit
 	d.mu.Unlock()
 	if over {
 		go d.stop("it reached the size limit")
@@ -359,7 +384,11 @@ func (d *debugRun) stop(why string) {
 		d.timer.Stop()
 		d.mu.Lock()
 		defer d.mu.Unlock()
-		_, _ = fmt.Fprintf(d.w, "# stopped: %s, %d packets\n", why, d.lines)
+		if d.json {
+			_, _ = fmt.Fprintf(d.w, "{\"stopped\":%q,\"packets\":%d}\n", why, d.lines)
+		} else {
+			_, _ = fmt.Fprintf(d.w, "# stopped: %s, %d packets\n", why, d.lines)
+		}
 		_ = d.w.Flush()
 		_ = d.file.Close()
 		d.w = nil
@@ -373,14 +402,24 @@ func debugStart(filter debugFilter) (*debugRun, error) {
 	}
 	debugPrune()
 	now := time.Now()
-	path := filepath.Join(debugDir, "packets-"+now.Format("2006-01-02_15-04-05")+".log")
+	ext := ".log"
+	if filter.json {
+		ext = ".jsonl"
+	}
+	path := filepath.Join(debugDir, "packets-"+now.Format("2006-01-02_15-04-05")+ext)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return nil, err
 	}
 	d := &debugRun{debugFilter: filter, path: path, started: now, file: f, w: bufio.NewWriter(f)}
-	_, _ = fmt.Fprintf(d.w, "# time  player  server  from  packet  size  contents\n")
-	d.timer = time.AfterFunc(debugFor, func() { d.stop("the time limit passed") })
+	if !filter.json {
+		_, _ = fmt.Fprintf(d.w, "# time  player  server  from  packet  size  contents\n")
+	}
+	limit := debugFor
+	if filter.nolimit {
+		limit = 100 * 365 * 24 * time.Hour
+	}
+	d.timer = time.AfterFunc(limit, func() { d.stop("the time limit passed") })
 	if old := debugActive.Swap(d); old != nil {
 		old.stop("a new one started")
 	}
@@ -390,10 +429,12 @@ func debugStart(filter debugFilter) (*debugRun, error) {
 // debugPrune leaves room for one more file among the newest debugKeep.
 func debugPrune() {
 	files, _ := filepath.Glob(filepath.Join(debugDir, "packets-*.log"))
+	jsonl, _ := filepath.Glob(filepath.Join(debugDir, "packets-*.jsonl"))
+	files = append(files, jsonl...)
 	slices.Sort(files) // names sort by time
 	for len(files) >= debugKeep {
 		_ = os.Remove(files[0])
-		skins, _ := filepath.Glob(strings.TrimSuffix(files[0], ".log") + "-*.png")
+		skins, _ := filepath.Glob(strings.TrimSuffix(strings.TrimSuffix(files[0], ".log"), ".jsonl") + "-*.png")
 		for _, skin := range skins {
 			_ = os.Remove(skin)
 		}
@@ -415,6 +456,10 @@ func debugHelp() []string {
 		"  client / server         only what that side sends",
 		"  on:survival             only on this server",
 		"  has:diamond             only packets with this word in them",
+		"  sent                    also what Beacon sends each side after its changes (to-client, to-server)",
+		"  json                    JSON lines with every packet's contents (.jsonl)",
+		"  raw                     json, plus each payload as hex (shows what players type: keep it private)",
+		"  nolimit                 no time or size limit",
 		"debug off                 stop and show the file",
 		"It stops by itself after 5 minutes or 50 MB. Files are in " + debugDir + "/, the newest 10 are kept.",
 	}
@@ -458,5 +503,64 @@ func DebugCommand(line string) []string {
 	if player != "" {
 		who = player
 	}
-	return []string{fmt.Sprintf("Logging %s to %s for 5 minutes. Stop with: debug off", who, d.path)}
+	limit := "for 5 minutes"
+	if filter.nolimit {
+		limit = "with no time limit"
+	}
+	return []string{fmt.Sprintf("Logging %s to %s %s. Stop with: debug off", who, d.path, limit)}
+}
+
+// debugJSON writes one packet as a JSON line (the json filter): time, player, server, dir (client or
+// server: read by Beacon from that side; to-client or to-server: written by Beacon to it), the
+// header and its sub-client bits, id, name, payload size, the decoded fields and, with raw, the
+// payload as hex. Secret packets keep only their size.
+func (s *switchSession) debugJSON(d *debugRun, dir string, hdr, id uint32, name, server string, payload []byte) {
+	line := struct {
+		T      float64         `json:"t"`
+		Player string          `json:"player"`
+		Server string          `json:"server"`
+		Dir    string          `json:"dir"`
+		Hdr    uint32          `json:"hdr"`
+		Sub    [2]uint32       `json:"sub"`
+		ID     uint32          `json:"id"`
+		Name   string          `json:"name"`
+		Len    int             `json:"len"`
+		Hex    string          `json:"hex,omitempty"`
+		Fields json.RawMessage `json:"fields,omitempty"`
+		Error  string          `json:"error,omitempty"`
+	}{T: float64(time.Now().UnixMicro()) / 1e6, Player: s.id.DisplayName, Server: server, Dir: dir, Hdr: hdr,
+		Sub: [2]uint32{(hdr >> 10) & 3, (hdr >> 12) & 3}, ID: id, Name: name, Len: len(payload)}
+	if !debugSecret[name] {
+		if d.raw {
+			line.Hex = hex.EncodeToString(payload)
+		}
+		if f, ok := debugPackets()[id]; ok {
+			pk := f()
+			if err := decodeInto(pk, payload); err != nil {
+				line.Error = "could not read it: " + err.Error()
+			} else {
+				debugRedact(pk)
+				if b, err := json.Marshal(pk); err != nil {
+					line.Error = err.Error()
+				} else {
+					line.Fields = b
+				}
+			}
+		}
+	}
+	if d.has != "" && !strings.Contains(strings.ToLower(string(line.Fields)), d.has) {
+		return
+	}
+	if b, err := json.Marshal(line); err == nil {
+		d.write(string(b), true)
+	}
+}
+
+// DebugAtStart starts packet logging as Beacon starts when the environment variable BEACON_DEBUG
+// holds the debug command's words (e.g. "all json raw sent nolimit"), for runs without a console.
+func DebugAtStart() []string {
+	if v := strings.TrimSpace(os.Getenv("BEACON_DEBUG")); v != "" {
+		return DebugCommand(v)
+	}
+	return nil
 }

@@ -60,6 +60,10 @@ Add any of these after the player, in any mix:
 | `client` or `server` | only what that side sends |
 | `on:survival` | only on this server |
 | `has:diamond` | only packets with this word in them |
+| `sent` | also what Beacon sends each side after its own changes (`to-client`, `to-server`) |
+| `json` | one JSON line per packet with all its contents, in a `.jsonl` file |
+| `raw` | `json`, plus each packet as hex: shows what players typed, keep the file private |
+| `nolimit` | no 5 minute / 50 MB limit |
 
 For example, `debug Steve quiet on:survival` or `debug all Text has:hacks`.
 
@@ -137,3 +141,20 @@ Beacon keeps secrets out, so a log is safe to keep on your server:
 Chat is logged as it was sent, so a player who types a password into chat will have it in the log.
 
 It only sees players relayed through Beacon, so it needs relay mode and doesn't show Java players.
+
+## Without a console
+
+`BEACON_DEBUG` starts logging as Beacon starts, with the words of the `debug` command, for example
+`BEACON_DEBUG="all json raw sent nolimit"` records every packet both ways, as JSON lines.
+
+`BEACON_LOCAL_ONLY=1` runs Beacon without an Xbox account and without a Friends-tab world: players
+join only through `bind`, and the servers must be RakNet or TCP. Together they make a local test
+relay in front of a test server, for example:
+
+```toml
+mode = "relay"
+bind = "127.0.0.1:19400"
+
+[servers]
+test = { address = "127.0.0.1:19132", transport = "raknet" }
+```
