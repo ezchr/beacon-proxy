@@ -34,6 +34,7 @@ func refusedLoginAttrs(c *proxy.ProxyConn, remote string, err error) []any {
 // logRefusedLogin logs a login Beacon refused, with refusedLoginAttrs.
 func logRefusedLogin(log *slog.Logger, c *proxy.ProxyConn, remote string, err error) {
 	log.Warn("client failed to log in", append([]any{"err", err}, refusedLoginAttrs(c, remote, err)...)...)
+	debugRefusedLogin(c.RawLoginPacket(), remote, err)
 }
 
 // nonceRefusal is what a world join is told when its login has no nonce from the world's sessions.
