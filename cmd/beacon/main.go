@@ -180,14 +180,25 @@ func main() {
 		exit(1)
 	}
 	var authSession *session.Session
-	tokSrc, err := tokenSource(log, tokenCacheFile, "primary")
-	if err != nil {
-		log.Error("failed to authenticate", "err", err)
-		exit(1)
-	}
-	if authSession, err = session.SessionFromTokenSource(tokSrc, deviceAuth, ctx); err != nil {
-		log.Error("failed to start minecraft auth session", "err", err)
-		exit(1)
+	// BEACON_LOCAL_ONLY=1: no Xbox account and no Friends-tab world, only the address in bind (a
+	// local relay for tests, e.g. with BEACON_CAPTURE_DIR). Servers must be RakNet or TCP.
+	localOnly := os.Getenv("BEACON_LOCAL_ONLY") == "1"
+	if localOnly {
+		if !cfg.RelayDirectIP {
+			log.Error("BEACON_LOCAL_ONLY needs bind in beacon.toml")
+			exit(1)
+		}
+		log.Info("local only: no account, no Friends-tab world")
+	} else {
+		tokSrc, err := tokenSource(log, tokenCacheFile, "primary")
+		if err != nil {
+			log.Error("failed to authenticate", "err", err)
+			exit(1)
+		}
+		if authSession, err = session.SessionFromTokenSource(tokSrc, deviceAuth, ctx); err != nil {
+			log.Error("failed to start minecraft auth session", "err", err)
+			exit(1)
+		}
 	}
 
 	// --- The control port (control.go): the ping API for the BDS ping plugin, every broadcast's
@@ -346,7 +357,14 @@ func main() {
 		log.Info("direct-ip front door disabled (set relay_direct_ip to turn it on)")
 	}
 
+	for _, l := range bridge.DebugAtStart() {
+		log.Info("BEACON_DEBUG: " + l)
+	}
 	log.Info("running - type help for commands, end to stop")
+	if localOnly {
+		<-ctx.Done()
+		return
+	}
 
 	// Extra broadcasts (config extra_broadcasts, see broadcasts.go): each signs in its own
 	// account and runs in the background; a problem with one never stops the others.

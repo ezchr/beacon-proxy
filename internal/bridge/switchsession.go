@@ -389,6 +389,7 @@ func (s *switchSession) writeClient(pks ...[]byte) error {
 		}
 		return s.host.writeClient(out...)
 	}
+	s.debugSent("to-client", pks)
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 	return s.client.WritePackets(pks)
@@ -1161,6 +1162,7 @@ func (s *switchSession) readClient() {
 			out = append(out, rw)
 		}
 		if cur != nil && len(out) > 0 {
+			s.debugSent("to-server", out)
 			if err := cur.c.WritePackets(out); err != nil {
 				// The backend side notices and handles its own end.
 				continue
@@ -1553,4 +1555,17 @@ func (s *switchSession) packsOutdated(server ServerConfig) bool {
 		return false
 	}
 	return s.packsChanged(server.Name)
+}
+
+// debugSent logs packets Beacon writes to a side (dir to-client or to-server) when packet logging
+// asks for them (the sent filter).
+func (s *switchSession) debugSent(dir string, pks [][]byte) {
+	if d := debugActive.Load(); d == nil || !d.sent {
+		return
+	}
+	for _, raw := range pks {
+		if id, payload, err := splitPacket(raw); err == nil {
+			s.debugPacket(dir, headerValue(raw), id, payload)
+		}
+	}
 }
