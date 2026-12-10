@@ -40,6 +40,8 @@ type switchSession struct {
 
 	ctx    context.Context
 	cancel context.CancelCauseFunc
+	// loginRequest is a split-screen guest's SubClientLogin request, for packet logging.
+	loginRequest []byte
 	// packGen is Network.packGenFor(packsFor) when this client logged in. packsFor is the
 	// resource-packs = "on-join" server whose packs the client got at its join ("" for none):
 	// moving to another on-join server takes a join again (packRejoin).

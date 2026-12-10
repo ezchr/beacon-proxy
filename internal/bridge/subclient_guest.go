@@ -282,7 +282,7 @@ func (s *switchSession) newGuest(sub byte, request []byte) (*switchSession, func
 		entities: map[int64]bool{}, players: map[uuid.UUID]bool{}, bossBars: map[int64]bool{}, waypoints: map[uuid.UUID]bool{},
 		objectives: map[string]bool{}, scores: map[int64]protocol.ScoreboardEntry{}, links: map[int64]int64{},
 		containers: map[byte]byte{}, hiddenHud: map[int32]bool{},
-		host: s, sub: sub, derivedID: derived, inbox: make(chan []byte, 4096),
+		host: s, sub: sub, derivedID: derived, inbox: make(chan []byte, 4096), loginRequest: request,
 		guestLogin: encodePacket(&packet.Login{ClientProtocol: s.proto, ConnectionRequest: request}),
 		subRequest: request,
 	}

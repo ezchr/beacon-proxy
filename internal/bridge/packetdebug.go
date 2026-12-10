@@ -2,12 +2,19 @@ package bridge
 
 import (
 	"bufio"
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/sha256"
+	"crypto/sha512"
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"image"
 	"image/png"
+	"math/big"
 	"os"
 	"path/filepath"
 	"slices"
@@ -186,7 +193,7 @@ func (s *switchSession) debugPacket(dir string, hdr uint32, id uint32, payload [
 		return
 	}
 	if _, seen := d.seen.LoadOrStore(s.id.XUID+s.id.DisplayName, true); !seen {
-		for _, l := range []string{s.debugWho(), s.debugLogin(), s.debugSkin(d)} {
+		for _, l := range strings.Split(strings.Join([]string{s.debugWho(), s.debugLogin(), s.debugSkin(d)}, "\n"), "\n") {
 			if d.json {
 				b, _ := json.Marshal(map[string]string{"note": l})
 				l = string(b)
@@ -244,7 +251,227 @@ func (s *switchSession) debugLogin() string {
 	}
 	id, _ := json.Marshal(s.id)
 	out, _ := json.Marshal(fields)
-	return "# identity " + string(id) + "\n# login " + string(out)
+	lines := []string{"# identity " + string(id), "# login " + string(out)}
+	// The multiplayer token was checked when Beacon let the player in (online, by Minecraft's keys).
+	mp := "accepted at login"
+	if s.host != nil {
+		lines = append(lines, debugLoginTokens("SubClientLogin", s.loginRequest, mp)...)
+	} else if s.client == nil {
+	} else if req := debugConnectionRequest(s.client.RawLoginPacket()); req != nil {
+		lines = append(lines, debugLoginTokens("Login", req, mp)...)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// debugMojangKey is the key Minecraft's services sign Xbox login chains with.
+const debugMojangKey = "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAECRXueJeTDqNRRgJi/vlRufByu/2G0i2Ebt6YMar5QX/R0DIIyrJMcUpruK4QveTfJSTp3Shlq4Gk34cD/4GUWwkv0DVuzeuB+tXija7HBxii03NHDbPAD0AKnLr2wdAp"
+
+// debugConnectionRequest is the connection request of a whole Login packet as read (header first).
+func debugConnectionRequest(raw []byte) []byte {
+	if len(raw) == 0 {
+		return nil
+	}
+	buf := bytes.NewBuffer(raw)
+	h := &packet.Header{}
+	if h.Read(buf) != nil || h.PacketID != packet.IDLogin {
+		return nil
+	}
+	pk := &packet.Login{}
+	if decodeInto(pk, buf.Bytes()) != nil {
+		return nil
+	}
+	return pk.ConnectionRequest
+}
+
+// debugLoginTokens describes every token of a login request, one line each: which it is, the
+// whole token, its decoded header and claims (in the order they were sent), issuer, key, times,
+// signature and its fingerprint (the first 12 hex digits of the signature's SHA-256: the same
+// fingerprint in two logins is the same token sent twice), and what checking the signature
+// found: xbox-signed (by Minecraft's key), self-signed (by the key in its own header), invalid,
+// or for the multiplayer token mpResult (it is checked online at login).
+func debugLoginTokens(kind string, request []byte, mpResult string) []string {
+	buf := bytes.NewBuffer(request)
+	var n int32
+	if binary.Read(buf, binary.LittleEndian, &n) != nil || n <= 0 || int(n) > buf.Len() {
+		return []string{"# " + kind + " token: the request could not be read"}
+	}
+	var r struct {
+		AuthenticationType *int     `json:"AuthenticationType"`
+		Certificate        string   `json:"Certificate"`
+		Chain              []string `json:"chain"`
+		Token              string   `json:"Token"`
+	}
+	if err := json.Unmarshal(buf.Next(int(n)), &r); err != nil {
+		return []string{"# " + kind + " token: " + err.Error()}
+	}
+	if r.Certificate != "" {
+		var c struct {
+			Chain []string `json:"chain"`
+		}
+		if err := json.Unmarshal([]byte(r.Certificate), &c); err == nil {
+			r.Chain = c.Chain
+		}
+	}
+	var clientData string
+	if binary.Read(buf, binary.LittleEndian, &n) == nil && n > 0 && int(n) <= buf.Len() {
+		clientData = string(buf.Next(int(n)))
+	}
+	auth := -1
+	if r.AuthenticationType != nil {
+		auth = *r.AuthenticationType
+	}
+	out := []string{fmt.Sprintf("# %s tokens: authentication type %d, chain length %d, multiplayer token %v, client data %v",
+		kind, auth, len(r.Chain), r.Token != "", clientData != "")}
+	prevKey := "" // the identityPublicKey the chain hands on
+	for i, t := range r.Chain {
+		d := debugToken(t)
+		switch {
+		case d.err != "":
+		case i > 0 && d.x5u != prevKey:
+			d.result = "invalid: not signed by the key the token before it handed on"
+		case d.x5u == debugMojangKey && d.valid:
+			d.result = "xbox-signed"
+		}
+		if k, ok := d.claims["identityPublicKey"].(string); ok {
+			prevKey = k
+		}
+		out = append(out, d.line(kind, fmt.Sprintf("chain[%d]", i)))
+	}
+	if r.Token != "" {
+		d := debugToken(r.Token)
+		if d.err == "" {
+			d.result = mpResult + " (" + d.alg + ": checked online, not here)"
+		}
+		out = append(out, d.line(kind, "multiplayer token"))
+	}
+	if clientData != "" {
+		d := debugToken(clientData)
+		cpk := prevKey
+		if r.Token != "" {
+			if t := debugToken(r.Token); t.claims != nil {
+				if k, ok := t.claims["cpk"].(string); ok {
+					cpk = k
+				}
+			}
+		}
+		if d.err == "" && cpk != "" && d.x5u != cpk {
+			d.result = "invalid: not signed by the player's key"
+		}
+		// The client data is the skin and device: its long values are only measured (as in the login
+		// line above), and the token itself is left out, it is mostly the skin.
+		if d.claims != nil {
+			short := map[string]any{}
+			for k, v := range d.claims {
+				switch t := v.(type) {
+				case string:
+					if len(t) > 200 {
+						v = fmt.Sprintf("(%d characters)", len(t))
+					}
+				case []any:
+					v = fmt.Sprintf("(%d entries)", len(t))
+				}
+				short[k] = v
+			}
+			d.payload, _ = json.Marshal(short)
+		}
+		d.token = "(left out: " + strconv.Itoa(len(d.token)) + " characters)"
+		out = append(out, d.line(kind, "client data"))
+	}
+	return out
+}
+
+// debugTok is one decoded token.
+type debugTok struct {
+	token, sig, alg, x5u, result, err string
+	header, payload                   json.RawMessage
+	claims                            map[string]any
+	valid                             bool
+}
+
+// debugToken decodes a JWT and checks an ES384 signature with the key in its own header.
+func debugToken(t string) debugTok {
+	d := debugTok{token: t}
+	parts := strings.Split(t, ".")
+	if len(parts) != 3 {
+		d.err, d.result = "not a JWT", "invalid"
+		return d
+	}
+	h, err1 := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[0], "="))
+	p, err2 := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
+	sig, err3 := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[2], "="))
+	if err1 != nil || err2 != nil || err3 != nil || !json.Valid(h) || !json.Valid(p) {
+		d.err, d.result = "could not decode it", "invalid"
+		return d
+	}
+	var hc, pc bytes.Buffer // one line: the game ends its client data JSON with a line break
+	_ = json.Compact(&hc, h)
+	_ = json.Compact(&pc, p)
+	d.header, d.payload, d.sig = hc.Bytes(), pc.Bytes(), parts[2]
+	var hdr struct {
+		Alg string `json:"alg"`
+		X5U string `json:"x5u"`
+	}
+	_ = json.Unmarshal(h, &hdr)
+	_ = json.Unmarshal(p, &d.claims)
+	d.alg, d.x5u = hdr.Alg, hdr.X5U
+	d.result = "not checked (" + hdr.Alg + ")"
+	if hdr.Alg == "ES384" && hdr.X5U != "" {
+		d.result = "invalid: bad signature"
+		der, err := base64.StdEncoding.DecodeString(hdr.X5U)
+		if err == nil {
+			if k, err := x509.ParsePKIXPublicKey(der); err == nil {
+				if ek, ok := k.(*ecdsa.PublicKey); ok && len(sig) == 96 {
+					sum := sha512.Sum384([]byte(parts[0] + "." + parts[1]))
+					if ecdsa.Verify(ek, sum[:], new(big.Int).SetBytes(sig[:48]), new(big.Int).SetBytes(sig[48:])) {
+						d.valid, d.result = true, "self-signed"
+					}
+				}
+			}
+		}
+	}
+	return d
+}
+
+// line is the token's log line.
+func (d debugTok) line(kind, which string) string {
+	if d.err != "" {
+		return fmt.Sprintf("# %s %s: invalid: %s (%d characters) token=%s", kind, which, d.err, len(d.token), d.token)
+	}
+	fp := sha256.Sum256([]byte(d.sig))
+	times := ""
+	for _, k := range []string{"nbf", "iat", "exp"} {
+		if v, ok := d.claims[k].(float64); ok {
+			times += fmt.Sprintf(" %s=%s", k, time.Unix(int64(v), 0).UTC().Format(time.RFC3339))
+		}
+	}
+	iss, _ := d.claims["iss"].(string)
+	key := d.x5u
+	if k, ok := d.claims["identityPublicKey"].(string); ok {
+		key = k
+	} else if k, ok := d.claims["cpk"].(string); ok {
+		key = k
+	}
+	return fmt.Sprintf("# %s %s: %s fingerprint=%s iss=%q key=%s%s header=%s claims=%s signature=%s token=%s",
+		kind, which, d.result, hex.EncodeToString(fp[:6]), iss, key, times, d.header, d.payload, d.sig, d.token)
+}
+
+// debugRefusedLogin logs a login Beacon turned away, with its tokens, while packet logging runs.
+func debugRefusedLogin(raw []byte, remote string, err error) {
+	d := debugActive.Load()
+	if d == nil {
+		return
+	}
+	lines := []string{fmt.Sprintf("# refused login from %s: %v", remote, err)}
+	if req := debugConnectionRequest(raw); req != nil {
+		lines = append(lines, debugLoginTokens("Login", req, "refused")...)
+	}
+	for _, l := range lines {
+		if d.json {
+			b, _ := json.Marshal(map[string]string{"note": l})
+			l = string(b)
+		}
+		d.write(l, false)
+	}
 }
 
 // debugSkin saves the player's skin as a picture beside the log and says where.
@@ -369,6 +596,9 @@ func (d *debugRun) write(line string, count bool) {
 	d.written += int64(n)
 	if count {
 		d.lines++
+	}
+	if d.nolimit {
+		_ = d.w.Flush() // a run without a console may end by being killed: keep every line
 	}
 	over := d.written >= debugMaxBytes && !d.nolimit
 	d.mu.Unlock()

@@ -216,6 +216,9 @@ func (c *ProxyConn) ReadLoop() error {
 						return err
 					}
 				case *packet.Login:
+					if c.nethernet {
+						c.rawLoginPacket = pkBytes // also for a login refused below (packet logging)
+					}
 					if err := c.handleLogin(pk); err != nil {
 						return err
 					}

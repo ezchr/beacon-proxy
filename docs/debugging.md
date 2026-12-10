@@ -34,6 +34,13 @@ a picture beside the log (`packets-...-Steve.png`):
 # player Steve xuid=2535400000000000 ip=203.0.113.7 device=Android model="SM-G991B" version=1.26.60
 ```
 
+The log also takes the login apart: every token of the login chain, the multiplayer token and the
+client data, each with its header, its claims in the order they were sent, issuer, key, times, its
+signature and a short fingerprint of it, and what checking the signature found (`xbox-signed`,
+`self-signed` or `invalid`). The same fingerprint in two logins means the same token was sent twice.
+Logins Beacon turns away are written too, with why. **A log holds players' whole login tokens.**
+They only work together with the player's private key, but share logs with care all the same.
+
 ## Commands
 
 | Command | Logs |
