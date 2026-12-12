@@ -44,6 +44,43 @@ type servedColumn struct {
 
 const noHeight = math.MinInt32
 
+// How the server sent a column the relay keeps no blocks for (colMode).
+const (
+	colRequest uint8 = 1 + iota // request mode: the server answers its sub-chunk requests
+	colCached                   // cached blobs: the client has them, requests for it are dropped
+)
+
+// forwardSubRequests passes sub-chunk requests on to the server l, which sent their columns in
+// request mode: it answers them itself, with the real blocks.
+func (s *switchSession) forwardSubRequests(l *link, reqs []pendingSub) {
+	defer s.recoverSession("forward sub-chunks")
+	s.mu.Lock()
+	current := l != nil && s.cur == l
+	s.mu.Unlock()
+	if !current || len(reqs) == 0 {
+		return
+	}
+	type key struct {
+		base protocol.SubChunkPos
+		dim  int32
+	}
+	byBase := map[key]*packet.SubChunkRequest{}
+	var order []*packet.SubChunkRequest
+	for _, r := range reqs {
+		k := key{r.base, r.dim}
+		pk, ok := byBase[k]
+		if !ok {
+			pk = &packet.SubChunkRequest{Dimension: r.dim, Position: r.base}
+			byBase[k] = pk
+			order = append(order, pk)
+		}
+		pk.Offsets = append(pk.Offsets, r.off)
+	}
+	for _, pk := range order {
+		_ = l.c.WritePacket(pk)
+	}
+}
+
 // pendingSub is a request for a sub-chunk of a column the server has not sent yet.
 type pendingSub struct {
 	base protocol.SubChunkPos
@@ -65,13 +102,35 @@ type subWatch struct {
 // keepColumn keeps a LevelChunk the player's server sent, and answers what waited for it. Call it
 // with s.mu held.
 func (s *switchSession) keepColumn(pk *packet.LevelChunk, raw []byte) {
+	col := [2]int32{pk.Position[0], pk.Position[1]}
 	if _, requestMode := pk.SubChunkLimit.Value(); requestMode || pk.CacheEnabled {
+		// A column the relay can't answer from: the server sent it in request mode (it answers
+		// sub-chunk requests itself) or as cached blobs. Requests for it never get air from here:
+		// request mode goes to the server, cached ones are dropped (the client has the blobs).
+		// Seen after a move: thousands of requests answered with air (no column kept) because
+		// the server was counted as a whole-column one while its columns came in request mode.
+		if s.colMode == nil {
+			s.colMode = map[[2]int32]uint8{}
+		}
+		mode := colCached
+		if requestMode {
+			mode = colRequest
+		}
+		s.colMode[col] = mode
+		delete(s.columns, col)
+		if waiting := s.subPending[col]; len(waiting) > 0 {
+			delete(s.subPending, col)
+			if mode == colRequest {
+				l := s.cur
+				go s.forwardSubRequests(l, waiting)
+			}
+		}
 		return
 	}
+	delete(s.colMode, col)
 	if s.columns == nil {
 		s.columns = map[[2]int32]*servedColumn{}
 	}
-	col := [2]int32{pk.Position[0], pk.Position[1]}
 	c := &servedColumn{raw: append([]byte(nil), raw...)}
 	s.columns[col] = c
 	s.pruneColumnsLocked(col, false)
@@ -131,7 +190,7 @@ func (s *switchSession) notePublisher(payload []byte) {
 // forgetColumns drops the kept columns and waiting requests: the player changed server or
 // dimension. Call it with s.mu held.
 func (s *switchSession) forgetColumns() {
-	s.columns, s.subPending = nil, nil
+	s.columns, s.subPending, s.colMode, s.subForward = nil, nil, nil, nil
 	s.subw.center, s.subw.radius = [2]int32{}, 0
 	if s.subw.timer != nil {
 		s.subw.timer.Stop()
@@ -144,9 +203,14 @@ func (s *switchSession) forgetColumns() {
 func (s *switchSession) serveSubChunks(req *packet.SubChunkRequest) {
 	s.mu.Lock()
 	out := s.serveLocked(req, time.Now())
+	fwd, l := s.subForward, s.cur
+	s.subForward = nil
 	s.mu.Unlock()
 	if len(out) > 0 {
 		s.sendClient(out...)
+	}
+	if len(fwd) > 0 {
+		s.forwardSubRequests(l, fwd)
 	}
 }
 
@@ -179,6 +243,13 @@ func (s *switchSession) serveLocked(req *packet.SubChunkRequest, now time.Time) 
 	waits := false
 	for _, col := range order {
 		subs := byColumn[col]
+		switch s.colMode[col] {
+		case colRequest: // the server sent this column in request mode: it answers (serveSubChunks)
+			s.subForward = append(s.subForward, subs...)
+			continue
+		case colCached: // cached blobs: nothing to answer, and air would wipe it
+			continue
+		}
 		if c, ok := s.columns[col]; ok {
 			out = append(out, s.answerLocked(c, subs)...)
 			continue

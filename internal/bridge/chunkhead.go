@@ -10,6 +10,8 @@ import (
 // without decoding (and copying) the blocks behind it.
 type chunkHead struct {
 	pos         protocol.ChunkPos
+	dimension   int32
+	count       uint32
 	requestMode bool  // sub-chunk request mode: the blocks come in SubChunk packets
 	limit       int32 // the request mode's limit, if it has one
 	hasLimit    bool
@@ -29,11 +31,13 @@ func readChunkHead(p []byte) (h chunkHead, ok bool) {
 		return h, false
 	}
 	p = p[n:]
-	if _, n = binary.Varint(p); n <= 0 { // dimension
+	dim, n := binary.Varint(p)
+	if n <= 0 {
 		return h, false
 	}
 	p = p[n:]
-	if _, n = binary.Uvarint(p); n <= 0 { // sub-chunk count
+	count, n := binary.Uvarint(p)
+	if n <= 0 {
 		return h, false
 	}
 	p = p[n:]
@@ -55,5 +59,6 @@ func readChunkHead(p []byte) (h chunkHead, ok bool) {
 	}
 	h.cache = p[0] != 0
 	h.pos = protocol.ChunkPos{int32(x), int32(z)}
+	h.dimension, h.count = int32(dim), uint32(count)
 	return h, true
 }

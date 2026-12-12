@@ -96,9 +96,13 @@ type switchSession struct {
 	awaitCol    [2]int32
 	// columns are the columns the player's server sent whole, subPending the sub-chunk requests
 	// waiting for one, subServed how many requests were answered from them (subserve.go).
-	columns     map[[2]int32]*servedColumn
-	subPending  map[[2]int32][]pendingSub
-	subServed   int
+	columns    map[[2]int32]*servedColumn
+	subPending map[[2]int32][]pendingSub
+	subServed  int
+	// colMode: columns the server sent that the relay can't answer from (request mode or cached,
+	// subserve.go); subForward the requests serveLocked passes on to the server.
+	colMode     map[[2]int32]uint8
+	subForward  []pendingSub
 	subw        subWatch
 	chunkRadius int32
 	maxRadius   uint8
@@ -1402,9 +1406,15 @@ func (s *switchSession) track(raw []byte) {
 			}
 			delete(s.placeholders, [2]int32{pk.Position[0], pk.Position[1]}) // the server's own chunk now
 			s.keepColumn(&pk, raw)
-			_, s.subChunkMode = pk.SubChunkLimit.Value()
-			if s.cur != nil {
-				s.n.requestMode.Store(s.cur.server.Name, s.subChunkMode)
+			// An empty column (no sub-chunks) comes whole from servers that use request mode for the
+			// rest: it says nothing about the server's mode. Counting it flipped the network-wide flag
+			// with every empty column any player got, and a move landing right after one answered all
+			// its requests with air.
+			if h.requestMode || h.count > 0 {
+				s.subChunkMode = h.requestMode
+				if s.cur != nil {
+					s.n.requestMode.Store(s.cur.server.Name, s.subChunkMode)
+				}
 			}
 		}
 	case packet.IDUpdateAttributes:
