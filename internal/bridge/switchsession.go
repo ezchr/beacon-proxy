@@ -602,6 +602,12 @@ func (s *switchSession) join() error {
 	}
 	l, server := d.l, d.server
 	s.loginServer = server.Name
+	if s.host == nil {
+		// The server just sent its StartGame: its print may differ from the one taken before the
+		// pack screen (other custom blocks after a restart). Remember the print it has now, or the
+		// next join finds an old print and sends the player to download the same packs again.
+		s.n.rememberPacks(s.id.XUID, s.n.refreshPrints(prints))
+	}
 	if l.startGame.ClientSideGeneration {
 		s.log.Info("network: the client builds the far chunks of this server itself (client-side generation)", "server", server.Name)
 	}

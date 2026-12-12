@@ -211,3 +211,23 @@ func packKeys(pi *packet.ResourcePacksInfo) map[string]string {
 	}
 	return m
 }
+
+// refreshPrints is prints with each server's current print where only its blocks part changed: the
+// client got those packs, and blocks come with every join, never from a download. A server whose
+// packs changed keeps its old print, so the player joins again for the new ones.
+func (n *Network) refreshPrints(prints map[string]string) map[string]string {
+	out := make(map[string]string, len(prints))
+	for server, old := range prints {
+		out[server] = old
+		now := n.onJoinPrint(server)
+		if now == "" || now == old {
+			continue
+		}
+		oldPacks, _, _ := strings.Cut(old, "|")
+		nowPacks, _, _ := strings.Cut(now, "|")
+		if oldPacks == nowPacks {
+			out[server] = now
+		}
+	}
+	return out
+}
