@@ -13,7 +13,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -29,7 +28,7 @@ import (
 func (n *Network) firstPackPath() string { return filepath.Join(n.Dir, "packs", "first.json") }
 
 // storePack keeps the server zip data as the pack of key (uuid_version), served under the
-// server's version when it is the first content seen of key, under servedPackVersion otherwise.
+// server's version when it is the first content seen of key, under a version of its own otherwise (allocServedVersion).
 // n.mu held.
 func (n *Network) storePack(key string, data []byte) *cachedPack {
 	if n.firstPack == nil {
@@ -55,8 +54,8 @@ func (n *Network) storePack(key string, data []byte) *cachedPack {
 		}
 	}
 	uuid, version, _ := strings.Cut(key, "_")
-	if first != hex.EncodeToString(sum[:]) {
-		v := servedPackVersion(version, sum)
+	if first != hex.EncodeToString(sum[:]) || n.servedElsewhere(uuid, version, sum) {
+		v := n.allocServedVersion(uuid, version, sum)
 		d, err := withManifestVersion(data, v)
 		if v == "" || err != nil {
 			n.Log.Warn("network: a resource pack changed under the same version and cannot be given a version of its own: clients that have the old copy keep it", "pack", key, "err", err)
@@ -88,33 +87,105 @@ func (p *cachedPack) servedKey(key string) string {
 	return uuid + "_" + p.served
 }
 
-// servedPackVersion is the version a pack changed under version (major.minor.patch) is served
-// under: the same major and minor and a patch of its own made from its content (sum). The game keeps
-// each part of a version in 16 bits (a patch above 65535 fails the join with "Block" before the pack
-// screen), so the patch goes above the server's in what is left of that: 50000-65535 for a server
-// patch below 50000. "" when version is not three numbers or has no room left.
-func servedPackVersion(version string, sum [32]byte) string {
-	parts := strings.Split(version, ".")
-	if len(parts) != 3 {
-		return ""
+func (n *Network) servedVersionsPath() string { return filepath.Join(n.Dir, "packs", "served.json") }
+
+// loadServedVersions reads which version each changed content of each uuid_version was served
+// under (packs/served.json: key -> sha256 hex -> version). n.mu held.
+func (n *Network) loadServedVersions() {
+	if n.servedVer != nil {
+		return
 	}
-	var v [3]uint64
-	for i, s := range parts {
-		x, err := strconv.ParseUint(s, 10, 16)
-		if err != nil {
-			return ""
+	n.servedVer = map[string]map[string]string{}
+	if n.Dir == "" {
+		return
+	}
+	if b, err := os.ReadFile(n.servedVersionsPath()); err == nil {
+		_ = json.Unmarshal(b, &n.servedVer)
+	}
+}
+
+func (n *Network) saveServedVersions() {
+	if n.Dir == "" {
+		return
+	}
+	b, err := json.MarshalIndent(n.servedVer, "", " ")
+	if err != nil {
+		return
+	}
+	tmp := n.servedVersionsPath() + ".tmp"
+	_ = os.MkdirAll(filepath.Dir(tmp), 0o755)
+	if os.WriteFile(tmp, b, 0o644) == nil {
+		_ = os.Rename(tmp, n.servedVersionsPath())
+	}
+}
+
+// servedElsewhere reports whether version of uuid was already given by Beacon to other content
+// (a pack changed under an older version and served as this one): a server that later releases
+// that version for real must not reuse it, or clients holding Beacon's copy would never download
+// the server's. n.mu held.
+func (n *Network) servedElsewhere(uuid, version string, sum [32]byte) bool {
+	n.loadServedVersions()
+	h := hex.EncodeToString(sum[:])
+	for key, byHash := range n.servedVer {
+		if !strings.HasPrefix(key, uuid+"_") {
+			continue
 		}
-		v[i] = x
+		for hash, v := range byHash {
+			if v == version && hash != h {
+				return true
+			}
+		}
 	}
-	h := uint64(binary.BigEndian.Uint32(sum[:4]))
-	low := uint64(50000)
-	if v[2] >= low {
-		low = v[2] + 1
+	return false
+}
+
+// allocServedVersion is the version a pack whose content changed under version is served under:
+// the next patch up from version that no copy of uuid has used (the server's own versions and
+// Beacon's earlier ones), kept per content so the same content keeps its number across restarts.
+// "" when version is not three numbers or the patch would pass 65535 (the game keeps each part in
+// 16 bits). n.mu held.
+func (n *Network) allocServedVersion(uuid, version string, sum [32]byte) string {
+	n.loadServedVersions()
+	key := uuid + "_" + version
+	h := hex.EncodeToString(sum[:])
+	if v := n.servedVer[key][h]; v != "" {
+		return v
 	}
-	if low > 65535 {
+	var a, b, c int
+	if _, err := fmt.Sscanf(version, "%d.%d.%d", &a, &b, &c); err != nil || strconv.Itoa(a)+"."+strconv.Itoa(b)+"."+strconv.Itoa(c) != version {
 		return ""
 	}
-	return fmt.Sprintf("%d.%d.%d", v[0], v[1], low+h%(65536-low))
+	used := map[string]bool{}
+	for k := range n.firstPack {
+		if u, v, ok := strings.Cut(k, "_"); ok && u == uuid {
+			used[v] = true
+		}
+	}
+	for k := range n.packs {
+		if u, v, ok := strings.Cut(k, "_"); ok && u == uuid {
+			used[v] = true
+		}
+	}
+	for k, byHash := range n.servedVer {
+		if strings.HasPrefix(k, uuid+"_") {
+			for _, v := range byHash {
+				used[v] = true
+			}
+		}
+	}
+	for p := c + 1; p <= 65535; p++ {
+		v := fmt.Sprintf("%d.%d.%d", a, b, p)
+		if used[v] {
+			continue
+		}
+		if n.servedVer[key] == nil {
+			n.servedVer[key] = map[string]string{}
+		}
+		n.servedVer[key][h] = v
+		n.saveServedVersions()
+		return v
+	}
+	return ""
 }
 
 // withManifestVersion is the pack zip data with version (a.b.c) as the version of its manifest's

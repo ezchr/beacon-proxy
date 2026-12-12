@@ -87,7 +87,7 @@ func TestSameVersionPackChangeGetsItsOwnVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := zipManifestVersion(t, p2data); len(got) != 3 || got[2].(float64) < 50000 || got[2].(float64) > 65535 {
+	if got := zipManifestVersion(t, p2data); len(got) != 3 || got[0].(float64) != 1 || got[1].(float64) != 0 || got[2].(float64) != 1 || p2.served != "1.0.1" {
 		t.Fatalf("manifest version %v, served %s", got, p2.served)
 	}
 	u = unionPacks(t, n, "")
@@ -230,5 +230,36 @@ func TestRequiredWithoutPacksKeepsPlayerPacks(t *testing.T) {
 	}
 	if u := unionPacks(t, n, ""); u.packStack.TexturePackRequired {
 		t.Fatal("a server with no packs turned the player's packs off")
+	}
+}
+
+// Bumps are whole steps: a change under 1.0.0 is served as 1.0.1, the next one as 1.0.2. When the
+// server later releases 1.0.1 for real with other content, that is not served as 1.0.1 (clients
+// holding Beacon's 1.0.1 would never download it) but as the next free number.
+func TestServedVersionsAreWholeStepsAndAvoidServerVersions(t *testing.T) {
+	n := packsNetwork(t)
+	n.Dir = t.TempDir()
+	u := kitsPack.String()
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if p := n.storePack(u+"_1.0.0", testPackZip(t, []int{1, 0, 0}, "red")); p.served != "" {
+		t.Fatalf("first content served as %q", p.served)
+	}
+	if p := n.storePack(u+"_1.0.0", testPackZip(t, []int{1, 0, 0}, "blue")); p.served != "1.0.1" {
+		t.Fatalf("first change served as %q, want 1.0.1", p.served)
+	}
+	if p := n.storePack(u+"_1.0.0", testPackZip(t, []int{1, 0, 0}, "green")); p.served != "1.0.2" {
+		t.Fatalf("second change served as %q, want 1.0.2", p.served)
+	}
+	if p := n.storePack(u+"_1.0.0", testPackZip(t, []int{1, 0, 0}, "blue")); p.served != "1.0.1" {
+		t.Fatalf("blue again served as %q, want 1.0.1", p.served)
+	}
+	// The server's own 1.0.1, other content than Beacon's 1.0.1.
+	if p := n.storePack(u+"_1.0.1", testPackZip(t, []int{1, 0, 1}, "yellow")); p.served != "1.0.3" {
+		t.Fatalf("server 1.0.1 served as %q, want 1.0.3", p.served)
+	}
+	// The server's own 1.0.4, never used by Beacon: its own version.
+	if p := n.storePack(u+"_1.0.4", testPackZip(t, []int{1, 0, 4}, "purple")); p.served != "" {
+		t.Fatalf("server 1.0.4 served as %q, want its own", p.served)
 	}
 }

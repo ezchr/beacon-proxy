@@ -100,6 +100,9 @@ type Network struct {
 	served map[string]*cachedPack
 	// firstPack is the sha256 (hex) of the first content seen of each uuid_version (packversion.go).
 	firstPack map[string]string
+	// servedVer is which version each changed content of a uuid_version is served under
+	// (packs/served.json, packversion.go).
+	servedVer map[string]map[string]string
 	sessions  sync.Map // xuid -> *switchSession
 	fetching  map[string]bool
 	// refreshed is when each server's packs were last read (refresh), for refreshIfOld.
