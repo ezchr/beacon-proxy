@@ -117,6 +117,9 @@ inviter = {{q .Inviter}}
 {{- end}}
 
 [advanced]
+# Switch between servers in the same dimension using a brief fade instead of a dimension screen.
+# On by default; set false and /beacon reload to restore the original switch path.
+seamless-switches = {{.SeamlessSwitches}}
 # Local HTTP API on 127.0.0.1.
 control-port = {{.ControlPort}}
 

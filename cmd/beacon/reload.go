@@ -20,6 +20,7 @@ var (
 
 // applyLive sets what can change while Beacon runs.
 func applyLive(cfg FileConfig) {
+	bridge.SetSeamlessSwitches(cfg.SeamlessSwitches)
 	bridge.SetLimits(bridge.Limits{
 		LoginInterval:    time.Duration(cfg.LoginRateLimit) * time.Millisecond,
 		PacketsPerSecond: cfg.PacketsPerSecond,
@@ -62,6 +63,7 @@ func reloadConfig() []string {
 		out = append(out, fmt.Sprintf("servers: %s, players join %s first", strings.Join(network.ServerNames(), ", "), network.DefaultServer()))
 	}
 	applyLive(next)
+	out = append(out, fmt.Sprintf("seamless same-dimension switches: %t", next.SeamlessSwitches))
 	out = append(out, "admins, moderators, max-players, forced hosts, ping passthrough, rate limits and cross-server chat reloaded")
 	if err := anticheat.Load(); err != nil {
 		out = append(out, "anticheat.json not reloaded: "+err.Error())
@@ -93,6 +95,7 @@ func reloadConfig() []string {
 	cur.SessionsPerIP = next.SessionsPerIP
 	cur.PacketWindow, cur.PacketBurst = next.PacketWindow, next.PacketBurst
 	cur.CrossServerChat = next.CrossServerChat
+	cur.SeamlessSwitches = next.SeamlessSwitches
 	cur.Moderation = next.Moderation
 	running = cur
 	return out

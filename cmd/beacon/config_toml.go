@@ -88,6 +88,7 @@ type tomlConfig struct {
 	} `toml:"broadcast"`
 
 	Advanced struct {
+		SeamlessSwitches        *bool  `toml:"seamless-switches"`
 		ControlPort             int    `toml:"control-port"`
 		Compression             string `toml:"compression"`
 		CompressionThreshold    int    `toml:"compression-threshold"`
@@ -229,6 +230,7 @@ func (t tomlConfig) fileConfig() (FileConfig, error) {
 	cfg.Moderation = a.Moderation == nil || *a.Moderation
 	cfg.Kick = a.Kick
 	cfg.LoginRateLimit, cfg.PacketsPerSecond, cfg.SessionsPerIP = a.LoginRateLimit, a.PacketsPerSecond, a.SessionsPerIP
+	cfg.SeamlessSwitches = a.SeamlessSwitches == nil || *a.SeamlessSwitches // on unless set false
 	cfg.PacketWindow, cfg.PacketBurst = a.PacketWindow, a.PacketBurst
 	switch p := strings.ToLower(strings.TrimSpace(t.PingPassthrough)); p {
 	case "", "off", "motd", "players", "all":
@@ -512,6 +514,7 @@ type templateValues struct {
 	DisableClientEncryption    bool
 	NetworkDir, RejoinAddress  string
 	CrossServerChat            bool
+	SeamlessSwitches           bool
 	FakePlayerCount            int
 	FakePlayerDrift            *PlayerDriftConfig
 }
@@ -521,7 +524,7 @@ func defaultTemplateValues() templateValues {
 		Mode: modeRelay, Bind: "0.0.0.0:19132", MOTD: "A Beacon Server", ShowMaxPlayers: 20,
 		Servers:       []bridge.ServerConfig{{Name: "lobby", Address: "127.0.0.1:19133"}},
 		Try:           []string{"lobby"},
-		AcceptFriends: true, ControlPort: 7777,
+		AcceptFriends: true, ControlPort: 7777, SeamlessSwitches: true,
 	}
 }
 
@@ -573,6 +576,7 @@ func migrateLegacyConfig() error {
 		Admins: old.Admins, AcceptFriends: !old.NoFriendAccept, ListingToggle: old.ListingToggle,
 		Extra: old.ExtraBroadcasts, ControlPort: old.ControlPort,
 		DisableClientEncryption: old.DisableClientEncryption,
+		SeamlessSwitches:        old.SeamlessSwitches,
 		NetworkDir:              old.NetworkDir, RejoinAddress: old.RejoinAddress,
 		FakePlayerCount: old.FakePlayerCount, FakePlayerDrift: old.FakePlayerDrift,
 	}

@@ -67,7 +67,7 @@ type switchSession struct {
 	rejoining atomic.Bool
 
 	wmu       sync.Mutex // client writes
-	forwardMu sync.Mutex // backend forwarding and the end of a move must not overtake one another
+	forwardMu sync.Mutex // backend forwarding and world resets must not overtake one another
 
 	mu sync.Mutex
 	// What the client was given at its join, fixed for the whole connection.
@@ -83,9 +83,11 @@ type switchSession struct {
 	switchMu sync.Mutex // one move at a time
 
 	// Client state the relay has to undo on a move (as WaterdogPE's EntityTracker).
-	dimension    int32
-	settle       chunkSettle       // chunks around the spawn, sent again once the client settled (dimreplay.go)
-	placeholders map[[2]int32]bool // columns the relay's own request-mode chunks still fill (placeholders.go)
+	dimension int32
+	// Coordinates only; seamless switches must clear every remembered old column.
+	switchChunks map[[2]int32]struct{} // columns the client holds from the current server
+	settle       chunkSettle           // chunks around the spawn, sent again once the client settled (dimreplay.go)
+	placeholders map[[2]int32]bool     // columns the relay's own request-mode chunks still fill (placeholders.go)
 	// settling, settlePos, settleUntil: see settle.go.
 	settling     atomic.Bool
 	settlePos    mgl32.Vec3
@@ -967,6 +969,7 @@ func (s *switchSession) forwardHeld(l *link, pks [][]byte) bool {
 		s.cancel(fmt.Errorf("write to client: %w", err))
 		return false
 	}
+	s.wroteSeamlessGround(l)
 	return true
 }
 
@@ -1090,6 +1093,9 @@ func (s *switchSession) readClient() {
 					out = append(out, rw)
 				}
 				continue
+			}
+			if t != nil && t.screenless() && !t.released.Load() && (id == packet.IDPlayerAuthInput || id == packet.IDMovePlayer) {
+				continue // do not feed old-world movement to the new backend
 			}
 			if s.ac != nil && !s.ac.ClientPacket(id, payload) {
 				continue // the anticheat's own acknowledgement, or an action it undid
@@ -1259,7 +1265,11 @@ func (s *switchSession) observeRespawn(l *link, payload []byte) {
 			s.dead = false
 		}
 		if t := s.transfer; t != nil && t.l == l {
-			t.spawn = pk.Position
+			if t.screenless() {
+				s.moveSeamlessSpawnLocked(t, pk.Position, t.rot)
+			} else {
+				t.spawn = pk.Position
+			}
 		}
 	}
 }
@@ -1271,6 +1281,13 @@ func (s *switchSession) track(raw []byte) {
 		return
 	}
 	switch id {
+	case packet.IDMovePlayer:
+		if t := s.transfer; t != nil && t.screenless() && !t.released.Load() {
+			var pk packet.MovePlayer
+			if decodeInto(&pk, payload) == nil && pk.EntityRuntimeID == s.clientRID {
+				s.moveSeamlessSpawnLocked(t, pk.Position, mgl32.Vec2{pk.Pitch, pk.Yaw})
+			}
+		}
 	case packet.IDAddActor:
 		var pk packet.AddActor
 		if decodeInto(&pk, payload) == nil {
@@ -1397,9 +1414,10 @@ func (s *switchSession) track(raw []byte) {
 		if decodeInto(&pk, payload) == nil {
 			s.dimension = pk.Dimension
 			s.forgetColumns()
+			s.forgetSwitchChunks()
 		}
 	case packet.IDSubChunk:
-		if s.awaitGround == nil {
+		if s.awaitGround == nil && (s.transfer == nil || !s.transfer.screenless()) {
 			return
 		}
 		var pk packet.SubChunk
@@ -1408,15 +1426,23 @@ func (s *switchSession) track(raw []byte) {
 		}
 		for _, e := range pk.SubChunkEntries {
 			col := [2]int32{pk.Position[0] + int32(e.Offset[0]), pk.Position[2] + int32(e.Offset[2])}
-			if col != s.awaitCol {
+			if pk.Dimension != s.dimension {
 				continue
 			}
-			if s.awaitSecs == nil {
-				s.awaitSecs = map[int32]bool{}
+			if col == s.awaitCol {
+				if s.awaitSecs == nil {
+					s.awaitSecs = map[int32]bool{}
+				}
+				// Any answer counts as arrived: an error result means the server sends nothing there.
+				s.awaitSecs[pk.Position[1]+int32(e.Offset[1])] = e.Result == protocol.SubChunkResultSuccess
+				if !s.spawnGroundLocked() {
+					continue
+				}
 			}
-			// Any answer counts as arrived: an error result means the server sends nothing there.
-			s.awaitSecs[pk.Position[1]+int32(e.Offset[1])] = e.Result == protocol.SubChunkResultSuccess
-			if s.spawnGroundLocked() {
+			if e.Result == protocol.SubChunkResultSuccess || e.Result == protocol.SubChunkResultSuccessAllAir {
+				s.noteSeamlessGroundLocked(col)
+			}
+			if (s.transfer == nil || !s.transfer.screenless()) && s.awaitGround != nil && col == s.awaitCol {
 				close(s.awaitGround) // the ground at the spawn is on its way to the client
 				s.awaitGround = nil
 				break
@@ -1425,6 +1451,10 @@ func (s *switchSession) track(raw []byte) {
 	case packet.IDLevelChunk:
 		// Only the head is read: the blocks are kept raw (keepColumn) and never decoded here.
 		if h, ok := readChunkHead(payload); ok {
+			s.rememberSwitchChunk(h)
+			if h.dimension == s.dimension && !h.requestMode && h.count > 0 {
+				s.noteSeamlessGroundLocked([2]int32{h.pos[0], h.pos[1]})
+			}
 			pk := packet.LevelChunk{Position: h.pos, CacheEnabled: h.cache}
 			if h.requestMode {
 				pk.SubChunkLimit = protocol.Option(h.limit)

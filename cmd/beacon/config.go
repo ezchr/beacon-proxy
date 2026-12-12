@@ -11,6 +11,11 @@ import (
 )
 
 type FileConfig struct {
+	// SeamlessSwitches replaces same-dimension server switches with a terrain reset and fade.
+	// On by default (beacon.toml); seamless-switches = false keeps the dimension screen. It can be
+	// changed with /beacon reload.
+	SeamlessSwitches bool `json:"seamless_switches"`
+
 	// BackendTransport selects how the relay reaches the backend server:
 	//
 	//	"raknet"            - any RakNet Bedrock server (older BDS, PocketMine,

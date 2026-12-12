@@ -6,6 +6,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-gl/mathgl/mgl32"
@@ -42,8 +43,13 @@ type transfer struct {
 
 	// reattach marks putting a held player back on their server (hold.go): no dimension change.
 	// held is how long they waited for it.
-	reattach bool
-	held     time.Duration
+	reattach      bool
+	held          time.Duration
+	seamless      bool
+	fallback      atomic.Bool
+	released      atomic.Bool
+	spawnReady    chan struct{}
+	groundColumns map[[2]int32]bool // seamless ground already forwarded, guarded by s.mu
 
 	mu         sync.Mutex
 	phase      int // 1: waiting for the first dimension change, 2: for the second, 0: done
@@ -148,6 +154,9 @@ func (s *switchSession) switchTo(server ServerConfig, reason string) {
 // dimension changes. It reports false when the client can't be moved there (l is closed then).
 // s.switchMu held.
 func (s *switchSession) moveWithLink(l *link, server ServerConfig, start time.Time, answered time.Duration) bool {
+	s.forwardMu.Lock()
+	unlockForward := sync.OnceFunc(s.forwardMu.Unlock)
+	defer unlockForward()
 	sg := l.startGame
 	if sg.ClientSideGeneration && !strings.EqualFold(server.Name, s.loginServer) {
 		s.log.Warn("network: the server leaves its far chunks to the client, which has another server's world: they stay empty", "server", server.Name, "joinedOn", s.loginServer)
@@ -182,6 +191,9 @@ func (s *switchSession) moveWithLink(l *link, server ServerConfig, start time.Ti
 	}
 	l.rw = newRewriter(sg.EntityRuntimeID, sg.EntityUniqueID, s.clientRID, s.clientUID, bm)
 	s.setItems(l)
+	if s.canSwitchSeamlessly(sg) {
+		return s.moveSeamlesslyLocked(l, old, server, start, answered, held)
+	}
 	t := &transfer{start: start, answered: answered, l: l, target: sg.Dimension, spawn: sg.PlayerPosition, rot: mgl32.Vec2{sg.Pitch, sg.Yaw}, phase: 1, queueing: true}
 	s.transfer = t
 	s.cur = l
@@ -195,6 +207,7 @@ func (s *switchSession) moveWithLink(l *link, server ServerConfig, start time.Ti
 	injects = append(injects, s.resetClientLocked(sg)...)
 	newDim := otherDimension(s.dimension, sg.Dimension)
 	s.dimension = newDim
+	s.forgetSwitchChunks()
 	s.mu.Unlock()
 
 	if old != nil {
@@ -224,6 +237,7 @@ func (s *switchSession) moveWithLink(l *link, server ServerConfig, start time.Ti
 		// The client is in another dimension already: one change, straight into the target.
 		s.sendClient(s.position(sg.PlayerPosition, t.rot))
 		s.sendClient(s.dimensionChange(newDim, sg.PlayerPosition, false, false)...)
+		unlockForward() // phase1Done takes the forwarding lock while draining the queue
 		t.dimChangeDone(s)
 	}
 	return true
@@ -645,12 +659,22 @@ func (t *transfer) releaseAtSpawn(s *switchSession) {
 
 func (t *transfer) onPlayStatus(s *switchSession) {
 	t.mu.Lock()
+	if t.playStatus {
+		t.mu.Unlock()
+		return
+	}
 	t.playStatus = true
 	t.mu.Unlock()
 	// Tell the server now, not once the client is out of its loading screen (as WaterdogPE does):
 	// Dragonfly only puts the player in the world and sends chunks after this, and the client only
 	// leaves the loading screen once it has chunks. Waiting deadlocked until Dragonfly gave up.
+	if t.screenless() {
+		_ = t.l.c.WritePacket(&packet.ServerBoundLoadingScreen{Type: packet.LoadingScreenTypeEnd})
+	}
 	_ = t.l.c.WritePacket(&packet.SetLocalPlayerAsInitialised{EntityRuntimeID: t.l.startGame.EntityRuntimeID})
+	if t.seamless {
+		close(t.spawnReady)
+	}
 	t.tryFinalize(s)
 }
 
@@ -658,7 +682,7 @@ func (t *transfer) onPlayStatus(s *switchSession) {
 // player: the server is told the player is initialised.
 func (t *transfer) tryFinalize(s *switchSession) {
 	t.mu.Lock()
-	if t.finalized || !t.playStatus || t.phase != 0 {
+	if t.finalized || !t.playStatus || t.phase != 0 || (t.screenless() && !t.released.Load()) {
 		t.mu.Unlock()
 		return
 	}

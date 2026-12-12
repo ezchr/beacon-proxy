@@ -81,6 +81,20 @@ func (s *switchSession) forwardSubRequests(l *link, reqs []pendingSub) {
 	}
 }
 
+// A pending response prepared for an old world must not wipe a new world's
+// terrain after /server. Serialize it with world resets and verify its link.
+func (s *switchSession) sendSubChunkReply(l *link, pks ...packet.Packet) {
+	defer s.recoverSession("pending sub-chunks")
+	s.forwardMu.Lock()
+	defer s.forwardMu.Unlock()
+	s.mu.Lock()
+	current := l != nil && s.cur == l
+	s.mu.Unlock()
+	if current {
+		s.sendClient(pks...)
+	}
+}
+
 // pendingSub is a request for a sub-chunk of a column the server has not sent yet.
 type pendingSub struct {
 	base protocol.SubChunkPos
@@ -140,7 +154,8 @@ func (s *switchSession) keepColumn(pk *packet.LevelChunk, raw []byte) {
 	}
 	delete(s.subPending, col)
 	pks := s.answerLocked(c, waiting)
-	go s.sendClient(pks...)
+	l := s.cur
+	go s.sendSubChunkReply(l, pks...)
 }
 
 // keptRadius is how far around the centre columns are kept, in chunks.
@@ -185,6 +200,7 @@ func (s *switchSession) notePublisher(payload []byte) {
 		s.subw.radius = 1
 	}
 	s.pruneColumnsLocked(s.subw.center, true)
+	s.pruneSwitchChunks(s.subw.center, s.subw.radius)
 }
 
 // forgetColumns drops the kept columns and waiting requests: the player changed server or
@@ -201,6 +217,8 @@ func (s *switchSession) forgetColumns() {
 // serveSubChunks answers a sub-chunk request from the columns the player's server sent. A request
 // for a column not sent yet waits for it, and gets air if it never comes.
 func (s *switchSession) serveSubChunks(req *packet.SubChunkRequest) {
+	s.forwardMu.Lock()
+	defer s.forwardMu.Unlock()
 	s.mu.Lock()
 	out := s.serveLocked(req, time.Now())
 	fwd, l := s.subForward, s.cur
@@ -295,6 +313,8 @@ func (s *switchSession) armPendingLocked(due time.Time) {
 // airPending answers what waited too long with air, and runs the timer again for the rest.
 func (s *switchSession) airPending() {
 	defer s.recoverSession("sub-chunk timer")
+	s.forwardMu.Lock()
+	defer s.forwardMu.Unlock()
 	s.mu.Lock()
 	s.subw.timer = nil
 	pks := s.expireLocked(time.Now())
