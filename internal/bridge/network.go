@@ -1416,13 +1416,11 @@ func (n *Network) downloadPacks(server string) (changed bool, list []byte, err e
 				n.mu.Lock()
 				have := n.packs[key]
 				n.mu.Unlock()
-				if have != nil && (len(pk.Hash) == 0 || bytes.Equal(have.srv[:], pk.Hash)) {
-					got-- // the same pack as the relay's
-					if got == 0 {
-						return changed, list, nil
-					}
-					continue
-				}
+				// A pack the relay already has is still downloaded (from a server on this machine, so
+				// cheap): servers such as Dragonfly send the next pack's info only once the one before
+				// has been downloaded, and skipping it left the check waiting for that info until it
+				// timed out. It is kept only if its content is new (below).
+				_ = have
 				downloads[pk.UUID] = &pending{info: pk, data: make([]byte, pk.Size), have: map[uint32]bool{}}
 				for i := uint32(0); i < pk.ChunkCount; i++ {
 					if err := c.WritePacket(&packet.ResourcePackChunkRequest{UUID: pk.UUID, ChunkIndex: int32(i)}); err != nil {
@@ -1455,6 +1453,16 @@ func (n *Network) downloadPacks(server string) (changed bool, list []byte, err e
 					return changed, list, fmt.Errorf("pack %s: hash mismatch (%d bytes in %d chunks)", pk.UUID, len(d.data), d.chunks)
 				}
 				key := packKeyOf(pk.UUID, info)
+				n.mu.Lock()
+				same := n.packs[key] != nil && n.packs[key].srv == sum
+				n.mu.Unlock()
+				if same {
+					got-- // the same pack as the relay's
+					if got == 0 {
+						return changed, list, nil
+					}
+					continue
+				}
 				_ = os.MkdirAll(filepath.Join(n.Dir, "packs"), 0o755)
 				if err := os.WriteFile(filepath.Join(n.Dir, "packs", key+".zip"), d.data, 0o644); err != nil {
 					return changed, list, err
