@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"github.com/ezchr/beacon-proxy/internal/actordata"
 	"math"
 	"reflect"
 	"strings"
@@ -218,6 +219,9 @@ func (r *rewriter) rewrite(raw []byte, toClient bool, pool packet.Pool) ([]byte,
 		if ok && v != r.rid[0] && v != r.rid[1] {
 			return raw, nil
 		}
+	}
+	if id == packet.IDSetActorData && !r.actorDataMayChange(payload, toClient) {
+		return raw, nil
 	}
 	f, ok := pool[id]
 	if !ok {
@@ -809,4 +813,45 @@ func rewriteStorage(buf, out *bytes.Buffer, mapID func(uint32) uint32) error {
 		_ = protocol.WriteVarint32(out, int32(mapID(uint32(v))))
 	}
 	return nil
+}
+
+// actorDataMayChange reports whether a SetActorData could come out of the full rewrite changed.
+// When it says false the full rewrite would return the packet as it is, so the decode and rebuild
+// are skipped: they were the largest share of Beacon's CPU, and almost every SetActorData needs
+// nothing. It is true whenever it can't tell (a payload actordata.Scan does not read): the full path
+// then runs as before, errors included.
+//
+// It mirrors what the full path changes for a SetActorData: special (metadata: entity references
+// and the carried block; the variant of a falling block) and walk (the runtime id, and the
+// metadata again).
+func (r *rewriter) actorDataMayChange(payload []byte, toClient bool) bool {
+	res, ok := actordata.Scan(payload)
+	if !ok {
+		return true
+	}
+	if r.swapEntities {
+		if r.swapRID(res.RID) != res.RID {
+			return true
+		}
+		for _, k := range actordata.RefKeys {
+			if v, ok := res.Int64(k); ok && r.swapUID(v) != v {
+				return true
+			}
+		}
+	}
+	if r.blocks != nil {
+		if v, ok := res.Int32(actordata.CarryBlock); ok && v >= 0 {
+			return true
+		}
+		if v, ok := res.Int32(actordata.Variant); ok && v >= 0 {
+			// The runtime id is not swapped here (that returned above), so it is the key special uses.
+			r.fallingMu.Lock()
+			falling := r.falling[res.RID]
+			r.fallingMu.Unlock()
+			if falling {
+				return true
+			}
+		}
+	}
+	return false
 }
