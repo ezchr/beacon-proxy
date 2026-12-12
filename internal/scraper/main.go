@@ -230,6 +230,8 @@ func Main(args []string) {
 	}
 	if friendXUID != "" {
 		log.Info("scraper starting", "mode", "friend", "friendXuid", friendXUID, "alreadyKnown", len(seen))
+	} else if *experienceID != "" {
+		log.Info("scraper starting", "mode", "experience", "experience", *experienceID, "alreadyKnown", len(seen))
 	} else {
 		log.Info("scraper starting", "mode", "direct-ip", "target", address, "alreadyKnown", len(seen))
 	}
@@ -241,12 +243,12 @@ func Main(args []string) {
 		if friendXUID != "" {
 			runErr = scrapeFriendOnce(ctx, tokSrc, authSession, selfXUID, friendXUID, *friendTarget, seen, out, log)
 		} else if *experienceID != "" {
-			addr, err := experienceAddress(ctx, authSession, *experienceID)
+			j, err := joinExperience(ctx, authSession, *experienceID)
 			if err != nil {
 				runErr = err
 			} else {
-				log.Info("placed in experience", "experience", *experienceID, "address", addr)
-				runErr = scrapeOnce(ctx, addr, tokSrc, seen, out, log)
+				log.Info("placed in experience", "experience", *experienceID, "protocol", j.NetworkProtocol, "netherNetId", j.NetherNetID, "address", j.address())
+				runErr = scrapeExperience(ctx, j, authSession, tokSrc, seen, out, log)
 			}
 			if exemptMissingPack(runErr) {
 				// A marketplace pack the server assumes every client owns: exempt it and go
