@@ -54,8 +54,14 @@ const (
 // settleResends are when, after arming, the kept chunks are sent again.
 var settleResends = []time.Duration{time.Second, 2500 * time.Millisecond}
 
-// armSettle starts keeping the chunks around pos that l sends. Call it with s.mu held.
-func (s *switchSession) armSettle(l *link, pos mgl32.Vec3) {
+// armSettle starts keeping the chunks around pos that l sends. Call it with s.mu held. resend
+// also sends them again after settleResends: only for a server's own dimension change or respawn on
+// a server that sends whole columns (Geyser: its real spawn chunk lands while the client is still
+// spawning). A move by the relay never resends: it holds the new server's packets until the client
+// confirmed the new world (transfer.phase2Done), so they arrive once and are not dropped; the
+// resends made the chunks visibly load twice after every switch. Request-mode servers (Dragonfly,
+// BDS) never needed them: the client asks for the sub-chunks itself once it is ready.
+func (s *switchSession) armSettle(l *link, pos mgl32.Vec3, resend bool) {
 	c := [2]int32{int32(math.Floor(float64(pos[0]))) >> 4, int32(math.Floor(float64(pos[2]))) >> 4}
 	st := &s.settle
 	// Start over at every arm. Keeping the old maps when a player respawned at the same spawn chunk
@@ -70,6 +76,9 @@ func (s *switchSession) armSettle(l *link, pos mgl32.Vec3) {
 	st.farUntil = time.Now().Add(farKeep)
 	st.gen++
 	gen := st.gen
+	if !resend {
+		return
+	}
 	for _, d := range settleResends {
 		time.AfterFunc(d, func() { s.resendSettled(l, gen) })
 	}
@@ -86,12 +95,12 @@ func (s *switchSession) observeSettle(l *link, raw []byte) {
 	case packet.IDChangeDimension:
 		var pk packet.ChangeDimension
 		if decodeInto(&pk, payload) == nil {
-			s.armSettle(l, pk.Position)
+			s.armSettle(l, pk.Position, s.settleResendsFor(l))
 		}
 	case packet.IDRespawn:
 		var pk packet.Respawn
 		if decodeInto(&pk, payload) == nil && pk.State == packet.RespawnStateReadyToSpawn {
-			s.armSettle(l, pk.Position)
+			s.armSettle(l, pk.Position, s.settleResendsFor(l))
 		}
 	case packet.IDUpdateBlock, packet.IDUpdateSubChunkBlocks, packet.IDBlockActorData, packet.IDLevelChunk:
 		if s.settle.expire() {
@@ -137,6 +146,13 @@ func (s *switchSession) observeSettle(l *link, raw []byte) {
 		}
 		st.chunks[col] = st.far[col]
 	}
+}
+
+// settleResendsFor reports whether a server's own dimension change or respawn on l gets the
+// settle resends: not during a move (the move holds the packets), not on request-mode servers.
+// s.mu held.
+func (s *switchSession) settleResendsFor(l *link) bool {
+	return s.transfer == nil && !s.n.usesRequestMode(l.server.Name)
 }
 
 // expire drops the kept chunks once the far window is over and reports whether nothing is kept

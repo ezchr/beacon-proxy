@@ -66,7 +66,8 @@ type switchSession struct {
 	// rejoining is set once the player is being sent to join again (record).
 	rejoining atomic.Bool
 
-	wmu sync.Mutex // client writes
+	wmu       sync.Mutex // client writes
+	forwardMu sync.Mutex // backend forwarding and the end of a move must not overtake one another
 
 	mu sync.Mutex
 	// What the client was given at its join, fixed for the whole connection.
@@ -94,6 +95,13 @@ type switchSession struct {
 	// pass (transfer.phase2Done). Nil when nothing waits.
 	awaitGround chan struct{}
 	awaitCol    [2]int32
+	// awaitFeet is the sub-chunk (section) index under the spawn feet; awaitSecs the sections of
+	// awaitCol that arrived, true when they hold blocks. The spawn's ground counts as there only
+	// once the feet section arrived and holds blocks, or it and the section below arrived (see
+	// spawnGroundLocked): a high spawn (y 100) was released on an all-air sky section
+	// that came first, and the player fell into the void until the real ground arrived.
+	awaitFeet int32
+	awaitSecs map[int32]bool
 	// columns are the columns the player's server sent whole, subPending the sub-chunk requests
 	// waiting for one, subServed how many requests were answered from them (subserve.go).
 	columns    map[[2]int32]*servedColumn
@@ -904,6 +912,13 @@ func (k *kickError) Error() string { return "kicked: " + text.Clean(k.msg) }
 // forward passes a link's packets on if it is the player's server, or queues them while the link is
 // the target of a move that is not wired yet. It reports false once the link is abandoned.
 func (s *switchSession) forward(l *link, pks [][]byte) bool {
+	s.forwardMu.Lock()
+	defer s.forwardMu.Unlock()
+	return s.forwardHeld(l, pks)
+}
+
+// forwardHeld is forward with forwardMu held.
+func (s *switchSession) forwardHeld(l *link, pks [][]byte) bool {
 	if s.scrub || opFilterDebug {
 		for i, raw := range pks {
 			out := scrubForPlayer(raw)
@@ -926,15 +941,11 @@ func (s *switchSession) forward(l *link, pks [][]byte) bool {
 		s.mu.Unlock()
 		return false
 	}
-	moving := s.transfer
 	for _, raw := range pks {
 		if subClientOf(raw) != 0 {
 			continue // a guest's packets (passthrough) are not the host's
 		}
 		s.track(raw)
-		if moving != nil && moving.l == l && moving.inPhase2() {
-			moving.rememberChunk(raw)
-		}
 		s.observeSettle(l, raw) // see dimreplay.go
 	}
 	s.mu.Unlock()
@@ -1391,7 +1402,15 @@ func (s *switchSession) track(raw []byte) {
 		}
 		for _, e := range pk.SubChunkEntries {
 			col := [2]int32{pk.Position[0] + int32(e.Offset[0]), pk.Position[2] + int32(e.Offset[2])}
-			if col == s.awaitCol && (e.Result == protocol.SubChunkResultSuccess || e.Result == protocol.SubChunkResultSuccessAllAir) {
+			if col != s.awaitCol {
+				continue
+			}
+			if s.awaitSecs == nil {
+				s.awaitSecs = map[int32]bool{}
+			}
+			// Any answer counts as arrived: an error result means the server sends nothing there.
+			s.awaitSecs[pk.Position[1]+int32(e.Offset[1])] = e.Result == protocol.SubChunkResultSuccess
+			if s.spawnGroundLocked() {
 				close(s.awaitGround) // the ground at the spawn is on its way to the client
 				s.awaitGround = nil
 				break
@@ -1543,7 +1562,24 @@ func (s *switchSession) awaitSpawnColumnLocked(pos mgl32.Vec3) chan struct{} {
 	ch := make(chan struct{})
 	s.awaitGround = ch
 	s.awaitCol = [2]int32{int32(math.Floor(float64(pos[0]))) >> 4, int32(math.Floor(float64(pos[2]))) >> 4}
+	// pos is the eye position (StartGame/Respawn); the block under the feet is about 1.7 lower.
+	s.awaitFeet = int32(math.Floor(float64(pos[1])-1.72)) >> 4
+	s.awaitSecs = nil
 	return ch
+}
+
+// spawnGroundLocked reports whether the sections at the spawn feet have arrived: the feet section
+// with blocks, or it and the section below. s.mu held.
+func (s *switchSession) spawnGroundLocked() bool {
+	feet, ok := s.awaitSecs[s.awaitFeet]
+	if !ok {
+		return false
+	}
+	if feet {
+		return true
+	}
+	_, below := s.awaitSecs[s.awaitFeet-1]
+	return below
 }
 
 // withFirstServer puts the server named first at the front of order: moved there when order has

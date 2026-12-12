@@ -56,11 +56,6 @@ type transfer struct {
 	// ground is closed once the server's own sub-chunks for the spawn column have passed, on a
 	// server that sends them on request (nil otherwise): see phase2Done.
 	ground chan struct{}
-	// replay holds the newest real chunk for each column the placeholders cover (around the spawn),
-	// as it came from the new server during the move. Clients ignore chunks that arrive while they
-	// are still changing dimension, so the placeholder could stay (an invisible, solid hole at the
-	// spawn); they are sent again once the client is in the new world.
-	replay map[[2]int32][]byte
 }
 
 const (
@@ -523,6 +518,8 @@ func (t *transfer) inPhase1() bool {
 // phase1Done: the client is out of the old world. Freeze it, take it into the target dimension and
 // let the new server's packets through.
 func (t *transfer) phase1Done(s *switchSession) {
+	s.forwardMu.Lock()
+	defer s.forwardMu.Unlock()
 	s.sendClient(s.flags(map[uint32]bool{protocol.EntityDataFlagNoAI: true, protocol.EntityDataFlagBreathing: true, protocol.EntityDataFlagHasGravity: true}))
 	s.sendClient(&packet.UpdateClientInputLocks{Locks: inputLockCamera | inputLockMovement})
 	// Everything the client's answers to the second dimension change depend on is set up before
@@ -555,18 +552,28 @@ func (t *transfer) phase1Done(s *switchSession) {
 		s.sendClient(s.position(fake, t.rot))
 		s.sendClient(s.dimensionChange(dim, t.spawn, true, requestMode)...)
 	}
+	// The client now changes dimension again. Clients drop chunks that arrive while they do, so
+	// the new server's packets stay queued (in order) until it confirmed the new world
+	// (phase2Done) and arrive once. Before, they were sent now and the spawn chunks again after,
+	// and again twice more after that: the chunks visibly loaded several times.
+	t.mu.Lock()
+	t.wired = true
+	t.mu.Unlock()
+	if cur == t.target {
+		s.flushMoveQueue(t) // no second dimension change: nothing to wait for
+	}
+}
+
+// flushMoveQueue sends the packets the move held back, in order, and stops holding. forwardMu held.
+func (s *switchSession) flushMoveQueue(t *transfer) {
 	s.mu.Lock()
 	t.mu.Lock()
 	q := t.queue
-	t.queue, t.queueing, t.wired = nil, false, true
+	t.queue, t.queueing = nil, false
 	t.mu.Unlock()
-	for _, raw := range q {
-		s.track(raw)
-		t.rememberChunk(raw)
-	}
 	s.mu.Unlock()
 	if len(q) > 0 {
-		_ = s.writeClient(q...)
+		s.forwardHeld(t.l, q)
 	}
 }
 
@@ -587,11 +594,13 @@ const spawnGroundWait = 20 * time.Second
 func (t *transfer) phase2Done(s *switchSession) {
 	s.sendClient(&packet.StopSound{StopAll: true})
 	s.sendClient(s.position(t.spawn, t.rot))
-	t.releaseAtSpawn(s)
-	t.replayChunks(s)
 	s.mu.Lock()
-	s.armSettle(t.l, t.spawn) // and again once the client settled: see dimreplay.go
+	s.armSettle(t.l, t.spawn, false) // kept for a fallback, never sent twice: see dimreplay.go
 	s.mu.Unlock()
+	s.forwardMu.Lock()
+	s.flushMoveQueue(t)
+	s.forwardMu.Unlock()
+	t.releaseAtSpawn(s)
 	t.tryFinalize(s)
 }
 
@@ -718,46 +727,6 @@ const (
 	// actorEventRespawn finishes a respawn on the client (ActorEvent 18).
 	actorEventRespawn = 18
 )
-
-// rememberChunk keeps raw if it is a LevelChunk for a column the move's placeholders cover.
-func (t *transfer) rememberChunk(raw []byte) {
-	id, payload, err := splitPacket(raw)
-	if err != nil || id != packet.IDLevelChunk {
-		return
-	}
-	var pk packet.LevelChunk
-	if decodeInto(&pk, payload) != nil {
-		return
-	}
-	cx, cz := int32(math.Floor(float64(t.spawn[0])))>>4, int32(math.Floor(float64(t.spawn[2])))>>4
-	dx, dz := pk.Position[0]-cx, pk.Position[1]-cz
-	if dx < -3 || dx > 3 || dz < -3 || dz > 3 {
-		return
-	}
-	t.mu.Lock()
-	if t.replay == nil {
-		t.replay = map[[2]int32][]byte{}
-	}
-	t.replay[[2]int32{pk.Position[0], pk.Position[1]}] = append([]byte(nil), raw...)
-	t.mu.Unlock()
-}
-
-// replayChunks sends the remembered chunks again and forgets them.
-func (t *transfer) replayChunks(s *switchSession) {
-	t.mu.Lock()
-	r := t.replay
-	t.replay = nil
-	t.mu.Unlock()
-	if len(r) == 0 {
-		return
-	}
-	pks := make([][]byte, 0, len(r))
-	for _, raw := range r {
-		pks = append(pks, raw)
-	}
-	_ = s.writeClient(pks...)
-	s.log.Debug("network: chunks around the spawn sent again after the move", "chunks", len(pks))
-}
 
 func (t *transfer) inPhase2() bool {
 	t.mu.Lock()
