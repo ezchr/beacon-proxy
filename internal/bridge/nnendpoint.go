@@ -321,14 +321,46 @@ func NewClientIdentity(ctx context.Context, s *session.Session) (*nethernet.Iden
 // ProbeNetherNetBackend reports whether the backend at address answers the NetherNet capability
 // probe. Intended for a one-shot check at startup so a misconfigured backend is caught early.
 func ProbeNetherNetBackend(ctx context.Context, address string, log *slog.Logger) error {
+	_, err := ProbeNetherNetBackendURL(ctx, address, log)
+	return err
+}
+
+// ProbeNetherNetBackendURL is ProbeNetherNetBackend that also returns the base URL that answered.
+// A server that only signals over TLS (as public ones do) answers plain http with 426 and an
+// "Upgrade: TLS/1.2" header; the probe then retries the same host and port over https, as the
+// game walks https before http, and returns the https URL so the dial that follows uses it.
+func ProbeNetherNetBackendURL(ctx context.Context, address string, log *slog.Logger) (string, error) {
 	normalized, err := NormalizeNetherNetAddress(address)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if log == nil {
 		log = slog.Default()
 	}
-	return probeSupported(ctx, http.DefaultClient, normalized, log)
+	err = probeSupported(ctx, http.DefaultClient, normalized, log)
+	var up *upgradeRequiredError
+	if errors.As(err, &up) && strings.HasPrefix(normalized, "http://") {
+		secure := "https://" + strings.TrimPrefix(normalized, "http://")
+		log.Info("backend wants TLS, probing over https", "url", secure, "upgrade", up.upgrade)
+		if err := probeSupported(ctx, http.DefaultClient, secure, log); err != nil {
+			return "", err
+		}
+		return secure, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return normalized, nil
+}
+
+// upgradeRequiredError is a 426 answer to the capability probe: the server speaks NetherNet
+// signaling, but only over TLS.
+type upgradeRequiredError struct {
+	url, upgrade string
+}
+
+func (e *upgradeRequiredError) Error() string {
+	return fmt.Sprintf("backend at %s wants a protocol upgrade (426, Upgrade: %q) - use https://", e.url, e.upgrade)
 }
 
 // probeSupported sends the GET /v1/join capability ping the real Bedrock client uses to decide
@@ -360,6 +392,9 @@ func probeSupported(ctx context.Context, client *http.Client, baseURL string, lo
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxSDPBodySize))
 
+	if resp.StatusCode == http.StatusUpgradeRequired {
+		return &upgradeRequiredError{url: baseURL, upgrade: resp.Header.Get("Upgrade")}
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("backend at %s did not accept the NetherNet capability probe (GET /v1/join returned %s) - "+
 			"check that it is a Bedrock server running with transport=nethernet", baseURL, resp.Status)

@@ -65,11 +65,17 @@ func main() {
 	defer cancel()
 
 	fmt.Println("\n--- step 1: capability probe (GET /v1/join) ---")
-	if err := bridge.ProbeNetherNetBackend(ctx, normalized, log); err != nil {
+	probed, err := bridge.ProbeNetherNetBackendURL(ctx, normalized, log)
+	if err != nil {
 		fmt.Printf("FAILED: %s\n", err)
 		os.Exit(1)
 	}
-	fmt.Println("ok")
+	if probed != normalized {
+		fmt.Printf("ok - the server signals over %s\n", probed)
+		normalized = probed
+	} else {
+		fmt.Println("ok")
+	}
 
 	var identity *nethernet.Identity
 	if *anon {
