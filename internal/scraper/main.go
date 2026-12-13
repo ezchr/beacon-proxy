@@ -295,6 +295,8 @@ func scrapeOnce(ctx context.Context, address string, tokSrc oauth2.TokenSource, 
 	dialer := minecraft.Dialer{
 		TokenSource: tokSrc,
 		ErrorLog:    log,
+		// Vanilla clients send ClientCacheStatus(true); match them.
+		EnableClientCache: true,
 		// Only the player list is read, so no pack is ever needed - and featured servers' packs
 		// are slow and can fail to download (seen 2026-09-30 on OneBlock: a size mismatch after
 		// ~35s, then "texture pack ... not downloaded"). Declining every pack, as scraper_friend.go

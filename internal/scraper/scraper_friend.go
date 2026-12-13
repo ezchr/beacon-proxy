@@ -180,7 +180,9 @@ func scrapeWorld(ctx context.Context, tokSrc oauth2.TokenSource, authSession *se
 	dialer := minecraft.Dialer{
 		TokenSource: tokSrc,
 		ErrorLog:    log,
-		ClientData:  login.ClientData{Nonce: nonce},
+		// Vanilla clients send ClientCacheStatus(true); match them.
+		EnableClientCache: true,
+		ClientData:        login.ClientData{Nonce: nonce},
 		// The scraper only reads the player list, so it never needs a world's packs - and
 		// downloading them can fail outright: gophertunnel v1.62.0 cannot parse a pack manifest
 		// that starts with a UTF-8 BOM, which a vanilla client accepts (seen 2026-09-28 on a
