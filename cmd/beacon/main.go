@@ -164,6 +164,7 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	processCtx = ctx
 	go runConsole(ctx, os.Stdin, stop, log)
 	running = cfg
 	applyLive(cfg)
@@ -368,14 +369,16 @@ func main() {
 
 	// Extra broadcasts (config extra_broadcasts, see broadcasts.go): each signs in its own
 	// account and runs in the background; a problem with one never stops the others.
-	extras, problems := resolveBroadcasts(cfg)
+	// /beacon reload adds, removes and moves them to other accounts (extras.go).
+	extraList, problems := resolveBroadcasts(cfg)
 	for _, p := range problems {
 		log.Error(p)
 	}
-	for _, b := range extras {
-		log.Info("starting extra broadcast", "broadcast", b.Name, "tokenFile", b.TokenFile, "worldName", b.WorldName)
-		go runExtraBroadcast(ctx, b, cfg, allowXUID, friendActivity, debug, log)
-	}
+	startExtras(ctx, extraList, func() FileConfig {
+		runningMu.Lock()
+		defer runningMu.Unlock()
+		return running
+	}, allowXUID, friendActivity, debug, log)
 
 	// The primary broadcast runs on this goroutine until shutdown, as before. If its account
 	// can't get going at all, the process exits - exactly the old behaviour.
@@ -405,7 +408,17 @@ func runSession(ctx context.Context, authSession *session.Session, rta *xbl.RTA,
 	// Built once here and used for both bridge.Listen and ln.Serve: Listen needs it to decide
 	// whether each signaling transport gets a listener or a no-relay broker, and the two must not
 	// be able to disagree about the transport.
+	// The Friends-tab settings /beacon reload can change while the world runs (liveworld.go): read
+	// through now() so every update uses the current ones.
+	live := liveWorldFor(cfg.BroadcastName, cfg)
+	now := func() FileConfig { return live.settings().apply(cfg) }
+	// worldCounted: the Friends tab shows the players who joined through this world.
+	worldCounted := func() bool {
+		c := now()
+		return c.WorldPlayers != nil && !countsNetwork(c) && !countsServer(c)
+	}
 	relayCfg := relayConfig(cfg, authSession, allowXUID, friendActivity, log)
+	relayCfg.FirstServerFunc = func() string { return live.settings().Server }
 
 	ln, netherNetID, pmsgID, err := bridge.Listen(ctx, authSession, netherNetID, relayCfg, log)
 	if err != nil {
@@ -417,18 +430,19 @@ func runSession(ctx context.Context, authSession *session.Session, rta *xbl.RTA,
 	// fake_player_drift's range when that is set, or else the backend's real count - never
 	// below 1 - see advertisedPlayers.
 	realCount := advertisesRealPlayers(cfg)
-	if realCount && cfg.WorldPlayers == nil {
+	if realCount && !worldCounted() {
 		// Read once now so the session is created with the real number rather than the floor.
-		if _, err := refreshRealPlayers(ctx, cfg); err != nil {
+		if _, err := refreshRealPlayers(ctx, now()); err != nil {
 			log.Warn("could not read the backend's player count; advertising 1 until it answers", "err", err)
 		}
 	}
 	worldInfo := func() xbl.Config {
+		c := now()
 		return xbl.Config{
-			HostName:   cfg.HostName,
-			WorldName:  cmp.Or(cfg.FriendsWorldName, cfg.WorldName),
-			Players:    advertisedPlayers(cfg),
-			MaxPlayers: cfg.MaxPlayers,
+			HostName:   c.HostName,
+			WorldName:  cmp.Or(c.FriendsWorldName, c.WorldName),
+			Players:    advertisedPlayers(c),
+			MaxPlayers: c.MaxPlayers,
 			Protocol:   cfg.Protocol,
 			Version:    cfg.Version,
 		}
@@ -646,21 +660,35 @@ func runSession(ctx context.Context, authSession *session.Session, rta *xbl.RTA,
 			select {
 			case <-sessionCtx.Done():
 				return
-			case <-countTick:
+			case <-live.poke:
+				// /beacon reload changed this world's Friends-tab settings: show them now.
+				if realCount && !worldCounted() {
+					if _, err := refreshRealPlayers(sessionCtx, now()); err != nil {
+						log.Warn("could not read the player count after a reload", "err", err)
+					}
+				}
 				if cfg.WorldPlayers != nil {
+					shown = cfg.WorldPlayers.Load()
+				}
+				log.Info("friends-tab settings reloaded, updating the session", "settings", live.settings())
+				if err := updateAll(sessionCtx); err != nil {
+					log.Error("failed to update session with the reloaded settings", "err", err)
+				}
+			case <-countTick:
+				if worldCounted() {
 					// Relay mode: the players who joined through this world, as the relay counts them.
 					n := cfg.WorldPlayers.Load()
 					if n == shown {
 						continue
 					}
 					shown = n
-					log.Info("players in this world changed, updating the Friends tab", "players", n, "advertised", advertisedPlayers(cfg))
+					log.Info("players in this world changed, updating the Friends tab", "players", n, "advertised", advertisedPlayers(now()))
 					if err := updateAll(sessionCtx); err != nil {
 						log.Error("failed to update session with the new player count", "err", err)
 					}
 					continue
 				}
-				changed, err := refreshRealPlayers(sessionCtx, cfg)
+				changed, err := refreshRealPlayers(sessionCtx, now())
 				if err != nil {
 					// Log the first failure and the recovery, not every 15s in between.
 					if !countFailing {
@@ -677,7 +705,7 @@ func runSession(ctx context.Context, authSession *session.Session, rta *xbl.RTA,
 					continue
 				}
 				log.Info("backend player count changed, updating the Friends tab",
-					"players", readPlayers(cfg).Load(), "advertised", advertisedPlayers(cfg))
+					"players", readPlayers(cfg).Load(), "advertised", advertisedPlayers(now()))
 				if err := updateAll(sessionCtx); err != nil {
 					log.Error("failed to update session with the new player count", "err", err)
 				}
@@ -708,12 +736,13 @@ func runSession(ctx context.Context, authSession *session.Session, rta *xbl.RTA,
 	if !cfg.NoWorldJoinNonce {
 		relayCfg.CheckNonce = sessions.hasNonce // a world join must have joined one of its sessions
 	}
-	err = ln.Serve(sessionCtx, ctx, relayCfg)
+	err = ln.Serve(sessionCtx, processCtx, relayCfg)
 	if errors.Is(context.Cause(sessionCtx), errTokenRenewal) {
 		return sessionID, netherNetID, errTokenRenewal
 	}
-	if errors.Is(context.Cause(sessionCtx), errListingOff) {
-		leaveCtx, cancelLeave := context.WithTimeout(ctx, 15*time.Second)
+	if stopped := errors.Is(context.Cause(sessionCtx), errBroadcastStopped); stopped || errors.Is(context.Cause(sessionCtx), errListingOff) {
+		// processCtx: a stopped broadcast's own ctx has ended, and it must still leave.
+		leaveCtx, cancelLeave := context.WithTimeout(processCtx, 15*time.Second)
 		for _, xs := range sessions.all() {
 			if err := xs.Leave(leaveCtx); err != nil {
 				log.Warn("could not leave the xbox live session - the world stays in the Friends tab until it times out", "session", xs.SessionID(), "err", err)
@@ -723,6 +752,9 @@ func runSession(ctx context.Context, authSession *session.Session, rta *xbl.RTA,
 		}
 		rolloverIDs.Delete(cfg.BroadcastName) // off the Friends tab: the next listing starts with one session
 		cancelLeave()
+		if stopped {
+			return sessionID, netherNetID, errBroadcastStopped
+		}
 		return sessionID, netherNetID, errListingOff
 	}
 	if errors.Is(err, context.Canceled) {

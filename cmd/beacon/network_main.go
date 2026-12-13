@@ -154,6 +154,13 @@ func (g *listingGate) Set(on bool) error {
 	return g.set(g.worlds, on)
 }
 
+// setWorlds replaces the world list (reload added or removed an extra broadcast).
+func (g *listingGate) setWorlds(worlds []string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.worlds = slices.Clone(worlds)
+}
+
 // Worlds is every world's name, main first.
 func (g *listingGate) Worlds() []string { return slices.Clone(g.worlds) }
 

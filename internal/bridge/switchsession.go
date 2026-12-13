@@ -514,6 +514,9 @@ func (s *switchSession) message(format string, a ...any) {
 // default server and hands its StartGame to the client with the union's blocks, items and entities.
 func (s *switchSession) join() error {
 	first := s.cfg.FirstServer
+	if s.cfg.FirstServerFunc != nil {
+		first = s.cfg.FirstServerFunc()
+	}
 	if s.startServer != "" {
 		first = s.startServer // a split-screen player joins its host's server
 	}

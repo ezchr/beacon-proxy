@@ -126,6 +126,14 @@ func claimXUID(xuid, name string) (owner string, ok bool) {
 	return name, true
 }
 
+func releaseXUID(xuid, name string) {
+	xuidOwnersMu.Lock()
+	defer xuidOwnersMu.Unlock()
+	if xuidOwners[xuid] == name {
+		delete(xuidOwners, xuid)
+	}
+}
+
 // runExtraBroadcast signs in one extra account and runs its broadcast until ctx ends. A
 // failure here stops only this broadcast - never the process or the others.
 func runExtraBroadcast(ctx context.Context, b BroadcastConfig, cfg FileConfig, allowXUID func(string) bool,
@@ -161,7 +169,8 @@ func runBroadcast(ctx context.Context, name string, authSession *session.Session
 	// through Beacon, so there the server's own count is shown.
 	cfg.ReadPlayers = new(atomic.Int64)
 	cfg.ReadPlayers.Store(-1)
-	if cfg.BackendTransport != bridge.TransportNetherNetNoRelay && !countsNetwork(cfg) && !countsServer(cfg) {
+	// Counted whatever player-count says, so /beacon reload can switch to "world".
+	if cfg.BackendTransport != bridge.TransportNetherNetNoRelay {
 		cfg.WorldPlayers = new(atomic.Int64)
 	}
 	if !proxy.Supported(cfg.Protocol) {
@@ -179,6 +188,7 @@ func runBroadcast(ctx context.Context, name string, authSession *session.Session
 	if owner, ok := claimXUID(xuid, name); !ok {
 		return fmt.Errorf("xbox account %s (%s) is already broadcasting as %q - each broadcast needs its own account", gamertag, xuid, owner)
 	}
+	defer releaseXUID(xuid, name) // a broadcast reload stopped frees its account for another
 
 	// --- RTA: needed for a valid connectionId before we can create a session, and to react
 	// to session-membership changes (nonce refresh) and incoming friend requests in real time.

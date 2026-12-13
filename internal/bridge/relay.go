@@ -132,6 +132,9 @@ type Config struct {
 	// FirstServer, with a Network, is the server players joining through this listener land on
 	// first, ahead of the network's join order. Unknown or unsuitable: the join order as usual.
 	FirstServer string
+	// FirstServerFunc, when set, gives FirstServer at each join instead, so it can change while
+	// the listener runs (/beacon reload).
+	FirstServerFunc func() string
 
 	Log *slog.Logger
 }

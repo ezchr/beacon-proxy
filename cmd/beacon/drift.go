@@ -123,7 +123,7 @@ func advertisedPlayers(cfg FileConfig) int {
 		return cfg.FakePlayerCount
 	}
 	// Relay mode: the players who joined through this world. 0 shows as 1, for the reason above.
-	if cfg.WorldPlayers != nil {
+	if cfg.WorldPlayers != nil && !countsNetwork(cfg) && !countsServer(cfg) {
 		return max(int(cfg.WorldPlayers.Load()), 1)
 	}
 	// Relayless: the backend's count, as last read by refreshRealPlayers. Unknown (never read yet)

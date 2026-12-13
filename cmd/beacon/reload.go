@@ -43,7 +43,12 @@ func applyLive(cfg FileConfig) {
 func reloadConfig() []string {
 	runningMu.Lock()
 	defer runningMu.Unlock()
+	prevMain := mainWorld
 	next, err := loadBeaconConfig()
+	// [broadcast] name names the main world everywhere (listing, host-join, control routes): it
+	// keeps its old value until a restart.
+	nextMain := mainWorld
+	mainWorld = prevMain
 	if err != nil {
 		return []string{"beacon.toml not reloaded: " + err.Error()}
 	}
@@ -71,6 +76,25 @@ func reloadConfig() []string {
 		out = append(out, fmt.Sprintf("anticheat.json reloaded (on: %v)", anticheat.Enabled()))
 	}
 
+	// Friends-tab settings of the running worlds: their sessions are updated in place.
+	var known []string
+	if network != nil {
+		known = network.ServerNames()
+	}
+	worlds := reloadWorlds(cur, next, known)
+	if extras != nil {
+		want, problems := resolveBroadcasts(next)
+		worlds = append(worlds, problems...)
+		worlds = append(worlds, extras.reload(processCtx, want)...)
+		if listing != nil {
+			listing.setWorlds(listingWorlds(extras.names()))
+		}
+	}
+	if len(worlds) == 0 {
+		out = append(out, "Friends-tab worlds: nothing changed")
+	}
+	out = append(out, worlds...)
+
 	var restart []string
 	same := func(name string, equal bool) {
 		if !equal {
@@ -79,13 +103,11 @@ func reloadConfig() []string {
 	}
 	same("bind", next.RelayDirectIPListenAddress == cur.RelayDirectIPListenAddress && next.RelayDirectIP == cur.RelayDirectIP)
 	same("domain/tls", next.TLSDomain == cur.TLSDomain && next.TLSCert == cur.TLSCert && next.TLSKey == cur.TLSKey)
-	same("motd", next.WorldName == cur.WorldName)
-	same("show-max-players", next.MaxPlayers == cur.MaxPlayers)
-	same("host-name", next.HostName == cur.HostName)
+	same("motd (server list; the Friends tab shows it already)", next.WorldName == cur.WorldName)
 	same("control-port", next.ControlPort == cur.ControlPort)
 	same("listing-toggle", next.ListingToggle == cur.ListingToggle)
 	same("allowed-xuids", slices.Equal(next.AllowedXUIDs, cur.AllowedXUIDs))
-	same("hosting accounts", len(next.ExtraBroadcasts) == len(cur.ExtraBroadcasts))
+	same("[broadcast] name", nextMain == prevMain)
 	if len(restart) > 0 {
 		out = append(out, "changed, needs a restart: "+strings.Join(restart, ", "))
 	}
@@ -97,6 +119,11 @@ func reloadConfig() []string {
 	cur.CrossServerChat = next.CrossServerChat
 	cur.SeamlessSwitches = next.SeamlessSwitches
 	cur.Moderation = next.Moderation
+	cur.HostName, cur.FriendsWorldName, cur.MaxPlayers = next.HostName, next.FriendsWorldName, next.MaxPlayers
+	cur.PlayerCount, cur.FirstServer = next.PlayerCount, next.FirstServer
+	if extras != nil {
+		cur.ExtraBroadcasts = next.ExtraBroadcasts
+	}
 	running = cur
 	return out
 }
