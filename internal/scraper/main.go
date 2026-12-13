@@ -83,6 +83,7 @@ func Main(args []string) {
 	tokenFile := fs.String("token", "tokens/scraper.json", "the scraper account's sign-in (a different Xbox account from the one hosting the world)")
 	friendTarget := fs.String("friend", "", "Gamertag or XUID of a friend to scrape from their currently open Friends-tab world, instead of a direct-IP target")
 	reconnectDelay := fs.Duration("reconnect-delay", defaultReconnectDelay, "How long to wait between reconnect attempts after a dropped or failed connection")
+	giveUp := fs.Duration("give-up", time.Minute, "Stop once connecting has failed for this long without a connection that held (0: retry forever)")
 	experienceID := fs.String("experience", "", "Featured-server experience id (from a minecraft://joinExperience?experienceId=... link) to scrape: the account asks to be placed in it before every connection, as the game does")
 	fs.BoolVar(&advertiseWorld, "advertise", false, "After joining a friend's world, make it this account's activity as a real client does, so the account's own friends see the world through it and can join (off by default: scraping stays invisible)")
 	noFriendAccept := fs.Bool("no-friend-accept", false, "Do not auto-accept incoming friend requests on this account (for an account whose friends list its owner manages)")
@@ -235,10 +236,15 @@ func Main(args []string) {
 	} else {
 		log.Info("scraper starting", "mode", "direct-ip", "target", address, "alreadyKnown", len(seen))
 	}
+	// failingSince is when the current run of failed connections began; a connection that stays up
+	// for a while ends it. Once failures have lasted *giveUp, the scraper stops and signs out
+	// rather than retrying forever (a server that blocked it would otherwise be retried for days).
+	var failingSince time.Time
 	for {
 		if ctx.Err() != nil {
 			return
 		}
+		attempt := time.Now()
 		var runErr error
 		if friendXUID != "" {
 			runErr = scrapeFriendOnce(ctx, tokSrc, authSession, selfXUID, friendXUID, *friendTarget, seen, out, log)
@@ -258,6 +264,15 @@ func Main(args []string) {
 			}
 		} else {
 			runErr = scrapeOnce(ctx, address, tokSrc, seen, out, log)
+		}
+		if time.Since(attempt) >= 30*time.Second || runErr == nil {
+			failingSince = time.Time{}
+		} else if failingSince.IsZero() {
+			failingSince = attempt
+		}
+		if runErr != nil && ctx.Err() == nil && *giveUp > 0 && !failingSince.IsZero() && time.Since(failingSince) >= *giveUp {
+			log.Error("could not connect for too long, stopping", "err", runErr, "failingFor", time.Since(failingSince).Round(time.Second))
+			return
 		}
 		if runErr != nil && ctx.Err() == nil {
 			log.Warn("connection ended, reconnecting", "err", runErr, "after", *reconnectDelay)
