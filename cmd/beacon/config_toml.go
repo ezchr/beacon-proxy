@@ -95,6 +95,9 @@ type tomlConfig struct {
 		Compression             string `toml:"compression"`
 		CompressionThreshold    int    `toml:"compression-threshold"`
 		DisableClientEncryption bool   `toml:"disable-client-encryption"`
+		NetherNetEncryption     bool   `toml:"nethernet-encryption"`
+		NetherNetUDPPort        *int   `toml:"nethernet-udp-port"`
+		NetherNetIPv6           bool   `toml:"nethernet-ipv6"`
 		Protocol                int32  `toml:"protocol"`
 		Version                 string `toml:"version"`
 		NetworkDir              string `toml:"network-dir"`
@@ -217,6 +220,11 @@ func (t tomlConfig) fileConfig() (FileConfig, error) {
 		cfg.CompressionThreshold = a.CompressionThreshold
 	}
 	cfg.DisableClientEncryption = a.DisableClientEncryption
+	cfg.NetherNetEncryption, cfg.NetherNetIPv6 = a.NetherNetEncryption, a.NetherNetIPv6
+	if p := a.NetherNetUDPPort; p != nil && (*p < 0 || *p > 65535) {
+		return FileConfig{}, fmt.Errorf("nethernet-udp-port %d is not a port (0: a random one per player)", *p)
+	}
+	cfg.NetherNetUDPPort = a.NetherNetUDPPort
 	cfg.NetworkDir, cfg.RejoinAddress = a.NetworkDir, a.RejoinAddress
 	cfg.NoWorldJoinNonce = a.WorldJoinNonce != nil && !*a.WorldJoinNonce
 	switch strings.ToLower(strings.TrimSpace(a.LibraryLogins)) {

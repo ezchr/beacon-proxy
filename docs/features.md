@@ -62,9 +62,13 @@ of a broken join.
 ## Protection
 
 - **Xbox login check.** Every player is checked against Xbox Live before Beacon connects them, and
-  Beacon runs the game's encryption handshake with each player, so a copied login token can't be
-  replayed to join as someone else (`disable-client-encryption` under `[advanced]` turns this off;
-  don't).
+  a copied login token can't be replayed to join as someone else: a NetherNet player's connection
+  proves the key behind their token, and the login must carry that key (other players get the
+  game's encryption handshake instead; `disable-client-encryption` under `[advanced]` turns that
+  off; don't). NetherNet players skip the handshake as on Hive, since WebRTC already encrypts the
+  link (`nethernet-encryption = true` brings it back), and all connect on one UDP port
+  (`nethernet-udp-port`, default 19200: open it in the firewall) with IPv4 candidates only
+  (`nethernet-ipv6 = true` adds IPv6).
 - **Signed logins** to your servers; see [forwarding](forwarding.md).
 - **Command blocks and NPCs stay private.** A vanilla server sends every player the commands inside
   nearby command blocks and the commands behind NPC buttons, where world-saving tools read them.

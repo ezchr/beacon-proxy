@@ -102,6 +102,16 @@ type Config struct {
 	// client version ever refuses the handshake.
 	DisableClientEncryption bool
 
+	// NetherNetEncryption runs the encryption handshake on NetherNet player connections even when
+	// the connection proved the login's key. Off (the default), they skip it as Hive's servers do:
+	// DTLS already encrypts the link, and the login must carry the key the connection proved.
+	NetherNetEncryption bool
+
+	// NetherNetUDPPort is the one UDP port all NetherNet player connections share (0: a random
+	// port per connection). NetherNetIPv6 also offers IPv6 candidates; by default only IPv4.
+	NetherNetUDPPort int
+	NetherNetIPv6    bool
+
 	// ForwardingSecret, when set, signs a Beacon forwarding claim into each backend login (see
 	// proxy/forwarding.go), naming the backend ForwardingServer.
 	ForwardingSecret []byte
@@ -176,6 +186,7 @@ func HandleConn(ctx context.Context, conn *nethernet.Conn, cfg Config) {
 	clientConn := proxy.NewProxyConn(conn, true)
 	clientConn.SetAuthEnabled(true) // reject anyone not genuinely Xbox Live authenticated
 	clientConn.SetClientEncryption(!cfg.DisableClientEncryption)
+	clientConn.SetSkipEncryptionOnSecureTransport(!cfg.NetherNetEncryption)
 
 	loginErr := clientConn.ReadLoop()
 	releasePending()

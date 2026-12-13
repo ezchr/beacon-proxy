@@ -60,6 +60,10 @@ type ProxyConn struct {
 	// handshake after login, as BDS does. See SetClientEncryption.
 	clientEncryption bool
 
+	// skipSecureTransportEncryption leaves the encryption handshake out on a NetherNet connection
+	// whose transport proved the login's key. See SetSkipEncryptionOnSecureTransport.
+	skipSecureTransportEncryption bool
+
 	loginDone bool
 
 	// encryptionEnabled records whether a ServerToClientHandshake was received (or, on the
@@ -154,6 +158,24 @@ func (c *ProxyConn) SetAuthEnabled(enabled bool) {
 // not help: it authenticates the transport, not the Minecraft identity.
 func (c *ProxyConn) SetClientEncryption(enabled bool) {
 	c.clientEncryption = enabled
+}
+
+// SetSkipEncryptionOnSecureTransport skips the encryption handshake on a NetherNet connection
+// whose transport proved the login's key (see transportPublicKey), as Hive does: WebRTC already
+// encrypts the link with DTLS, and the login is bound to the connection by that key check instead
+// of by the handshake. A connection without a proven key still runs the handshake when
+// SetClientEncryption asks for it.
+func (c *ProxyConn) SetSkipEncryptionOnSecureTransport(skip bool) {
+	c.skipSecureTransportEncryption = skip
+}
+
+// transportPublicKey returns the public key a connection proved possession of on the transport
+// level (nethernet.Conn.PublicKey: the peer signed its DTLS fingerprint with it), or nil.
+func transportPublicKey(conn any) *ecdsa.PublicKey {
+	if pkc, ok := conn.(interface{ PublicKey() *ecdsa.PublicKey }); ok {
+		return pkc.PublicKey()
+	}
+	return nil
 }
 
 // checkClientPacket rejects packets a joining client has no business sending during login.
@@ -426,7 +448,23 @@ func (conn *ProxyConn) handleLogin(pk *packet.Login) error {
 		_ = conn.WritePacket(&packet.Disconnect{Message: text.Colourf("<red>You must be logged in with XBOX Live to join.</red>")})
 		return fmt.Errorf("client was not authenticated to XBOX Live")
 	}
-	if !conn.nethernet || conn.clientEncryption {
+	encrypt := !conn.nethernet || conn.clientEncryption
+	if conn.nethernet {
+		// A NetherNet peer signed its DTLS fingerprint with the key behind its identity token, so
+		// the transport has already proven which key it holds. The login must carry that same key:
+		// a copied login replayed over a connection of the replayer's own fails here, which is what
+		// the encryption handshake would otherwise have caught.
+		if pub := transportPublicKey(conn.conn); pub != nil {
+			if !authResult.PublicKey.Equal(pub) {
+				_ = conn.WritePacket(&packet.Disconnect{Reason: packet.DisconnectReasonNotAuthenticated})
+				return errors.New("login key does not match the key the NetherNet connection proved")
+			}
+			if conn.skipSecureTransportEncryption {
+				encrypt = false
+			}
+		}
+	}
+	if encrypt {
 		if err := conn.enableEncryption(authResult.PublicKey); err != nil {
 			return fmt.Errorf("enable encryption: %w", err)
 		}

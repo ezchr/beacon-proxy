@@ -95,8 +95,10 @@ func StartDirectIP(ctx context.Context, cfg DirectIPConfig) error {
 	connCtx := func(parent context.Context, _ *nethernet.Conn) (context.Context, context.CancelFunc) {
 		return context.WithTimeout(parent, 30*time.Second)
 	}
-	settings := webrtc.SettingEngine{}
-	settings.SetICECredentials(randomICEString(4), randomICEString(24))
+	settings, err := netherNetSettings(cfg.Relay)
+	if err != nil {
+		return err
+	}
 	api := webrtc.NewAPI(webrtc.WithSettingEngine(settings))
 
 	var issueIdentity func(context.Context) (*nethernet.Identity, error)

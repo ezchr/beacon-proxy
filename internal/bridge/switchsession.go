@@ -220,6 +220,7 @@ func handleNetwork(ctx context.Context, conn backendConn, isNetherNet bool, cfg 
 	client := proxy.NewProxyConn(conn, isNetherNet)
 	client.SetAuthEnabled(true)
 	client.SetClientEncryption(!cfg.DisableClientEncryption)
+	client.SetSkipEncryptionOnSecureTransport(!cfg.NetherNetEncryption)
 	loginErr := client.ReadLoop()
 	releasePending()
 	if err := loginErr; err != nil {

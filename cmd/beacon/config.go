@@ -131,6 +131,13 @@ type FileConfig struct {
 	// if a client version starts failing to join with "client failed to log in" in the log.
 	DisableClientEncryption bool `json:"disable_client_encryption"`
 
+	// NetherNetEncryption, NetherNetUDPPort and NetherNetIPv6 are nethernet-encryption,
+	// nethernet-udp-port and nethernet-ipv6 under [advanced] (see bridge.Config); beacon.toml only.
+	// A nil NetherNetUDPPort is bridge.DefaultNetherNetUDPPort.
+	NetherNetEncryption bool `json:"-"`
+	NetherNetUDPPort    *int `json:"-"`
+	NetherNetIPv6       bool `json:"-"`
+
 	// RelayDirectIP does NOT by itself decide whether a direct-IP join can reach this machine -
 	// that is up to whatever listener the backend itself has open (or a firewall, or a
 	// backend-native public door like Dragonfly's own listener). What this flag decides is

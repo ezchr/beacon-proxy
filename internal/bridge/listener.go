@@ -82,8 +82,11 @@ func Listen(ctx context.Context, authSession *session.Session, netherNetID uint6
 	// pion defaults to 16 characters, which is legal per RFC 5245 but may exceed
 	// what the Bedrock client's STUN parser accepts, causing it to silently drop
 	// our connectivity checks instead of reporting an error.
-	settings := webrtc.SettingEngine{}
-	settings.SetICECredentials(randomICEString(4), randomICEString(24))
+	// See netherNetSettings for the ICE username, the shared UDP port and IPv4-only candidates.
+	settings, err := netherNetSettings(cfg)
+	if err != nil {
+		return nil, 0, "", err
+	}
 	api := webrtc.NewAPI(webrtc.WithSettingEngine(settings))
 
 	// attach wires one dialed signaling transport to whichever handler the mode calls for. In
