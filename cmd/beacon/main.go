@@ -419,6 +419,7 @@ func runSession(ctx context.Context, authSession *session.Session, rta *xbl.RTA,
 	}
 	relayCfg := relayConfig(cfg, authSession, allowXUID, friendActivity, log)
 	relayCfg.FirstServerFunc = func() string { return live.settings().Server }
+	relayCfg.OnlyAllowedFunc = func() bool { return live.settings().OnlyAllowed }
 
 	ln, netherNetID, pmsgID, err := bridge.Listen(ctx, authSession, netherNetID, relayCfg, log)
 	if err != nil {

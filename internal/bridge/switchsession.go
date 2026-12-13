@@ -524,6 +524,10 @@ func (s *switchSession) join() error {
 		first = back // joining again for new packs: back to the server they were moving to
 	}
 	all := s.n.withFirstServer(s.n.joinOrder(s.proto, s.cd.ServerAddress), first, s.proto)
+	if s.startServer == "" && s.cfg.OnlyAllowedFunc != nil && s.cfg.OnlyAllowedFunc() && !firstAllows(all, first, s.id.XUID) {
+		s.log.Info("network: refused, not allowed on this world's server", "server", first, "xuid", s.id.XUID)
+		return errors.New(OnlyAllowedMessage)
+	}
 	order := allowedServers(all, s.id.XUID) // a closed server (allowed) is left out for the others
 	s.log.Info("network: join order", "first", first, "order", serverNames(order))
 	if len(order) == 0 {
@@ -1039,6 +1043,24 @@ func (s *switchSession) moveAwayOrder(from string) []ServerConfig {
 const closedServerMessage = "That server is closed."
 
 // allowedServers is the servers of order the player of xuid may join.
+// OnlyAllowedMessage is what a player sees when an only-allowed world refuses them.
+const OnlyAllowedMessage = "This world is invite-only."
+
+// firstAllows reports whether the server named first (as the world sends its players there) lets
+// xuid join. No such server among order (unknown, or not for this version): the normal join order
+// applies, so it allows.
+func firstAllows(order []ServerConfig, first, xuid string) bool {
+	if first == "" && len(order) > 0 {
+		first = order[0].Name // the world's server is the join order's first
+	}
+	for _, s := range order {
+		if strings.EqualFold(s.Name, first) {
+			return s.Allows(xuid)
+		}
+	}
+	return true
+}
+
 func allowedServers(order []ServerConfig, xuid string) []ServerConfig {
 	out := make([]ServerConfig, 0, len(order))
 	for _, s := range order {

@@ -81,6 +81,9 @@ player-count = {{q (or .PlayerCount "world")}}
 # Server this world's players join first. Empty: try.
 server = {{q .Server}}
 
+# only-allowed = true             # refuse players not on that server's allowed list ("This world
+#                                 # is invite-only.") instead of sending them to another server
+
 # protected = ["Bot*"]            # names staff can't ban, mute or kick
 # allowed-xuids = ["xuid"]        # only these players may join the network
 # update-interval-seconds = 30    # how often the Friends-tab world is refreshed
@@ -111,6 +114,9 @@ version = {{q .Version}}
 {{- end}}
 server = {{q .Server}}
 player-count = {{q .PlayerCount}}
+{{- if .OnlyAllowed}}
+only-allowed = true
+{{- end}}
 {{- if .Inviter}}
 inviter = {{q .Inviter}}
 {{- end}}

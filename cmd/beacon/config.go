@@ -201,6 +201,9 @@ type FileConfig struct {
 	// that world, "server" the players on the world's server, "network" every player on every server
 	// behind the relay. Each extra world can set its own.
 	PlayerCount string `json:"player_count,omitempty"`
+	// OnlyAllowed: a player joining through this world who is not on its server's allowed list is
+	// refused, never sent to another server ([broadcast] only-allowed). Direct IP is not affected.
+	OnlyAllowed bool `json:"only_allowed,omitempty"`
 	// ReadPlayers is this broadcast's server count as last read ("server"/"network" modes, or a
 	// relayless backend); -1 until read. Set per broadcast by runBroadcast.
 	ReadPlayers *atomic.Int64 `json:"-"`
@@ -284,6 +287,8 @@ type BroadcastConfig struct {
 	Server string `json:"server,omitempty"`
 	// PlayerCount is this world's own player-count mode; empty: the one under [broadcast].
 	PlayerCount string `json:"player_count,omitempty"`
+	// OnlyAllowed: as FileConfig.OnlyAllowed, for this world (not inherited).
+	OnlyAllowed bool `json:"only_allowed,omitempty"`
 	// NoFriendAccept: as FileConfig.NoFriendAccept, for this broadcast's account. Not inherited
 	// from the primary - each account's friends list is its own.
 	NoFriendAccept bool `json:"no_friend_accept"`

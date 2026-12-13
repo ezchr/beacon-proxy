@@ -70,6 +70,7 @@ type tomlConfig struct {
 		UpdateInterval int      `toml:"update-interval-seconds"`
 		Server         string   `toml:"server"`
 		PlayerCount    string   `toml:"player-count"`
+		OnlyAllowed    bool     `toml:"only-allowed"`
 		Extra          []struct {
 			Name          string   `toml:"name"`
 			TokenFile     string   `toml:"token-file"`
@@ -81,6 +82,7 @@ type tomlConfig struct {
 			Version       string   `toml:"version"`
 			Server        string   `toml:"server"`
 			PlayerCount   string   `toml:"player-count"`
+			OnlyAllowed   bool     `toml:"only-allowed"`
 			Inviter       string   `toml:"inviter"`
 			Inviters      []string `toml:"inviters"`
 			Members       []string `toml:"members"`
@@ -180,6 +182,7 @@ func (t tomlConfig) fileConfig() (FileConfig, error) {
 		return FileConfig{}, fmt.Errorf("[broadcast] %w", err)
 	}
 	cfg.PlayerCount = pc
+	cfg.OnlyAllowed = t.Broadcast.OnlyAllowed
 	if t.Broadcast.UpdateInterval > 0 {
 		cfg.UpdateIntervalSeconds = t.Broadcast.UpdateInterval
 	}
@@ -195,7 +198,7 @@ func (t tomlConfig) fileConfig() (FileConfig, error) {
 		cfg.ExtraBroadcasts = append(cfg.ExtraBroadcasts, BroadcastConfig{
 			Name: name, TokenFile: e.TokenFile, HostName: e.HostName, WorldName: e.WorldName,
 			Invites: e.Invites, NoFriendAccept: e.AcceptFriends != nil && !*e.AcceptFriends,
-			Protocol: e.Protocol, Version: e.Version, Server: e.Server, PlayerCount: pc,
+			Protocol: e.Protocol, Version: e.Version, Server: e.Server, PlayerCount: pc, OnlyAllowed: e.OnlyAllowed,
 			Inviter: e.Inviter, Inviters: e.Inviters, Members: e.Members,
 		})
 	}

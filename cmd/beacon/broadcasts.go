@@ -94,6 +94,7 @@ func (b BroadcastConfig) forBroadcast(cfg FileConfig) FileConfig {
 	cfg.Inviter = b.Inviter
 	cfg.Inviters, cfg.Members = b.Inviters, b.Members
 	cfg.FirstServer = b.Server
+	cfg.OnlyAllowed = b.OnlyAllowed
 	cfg.FriendsWorldName = "" // an extra world has its own world-name
 	if b.PlayerCount != "" {
 		cfg.PlayerCount = b.PlayerCount

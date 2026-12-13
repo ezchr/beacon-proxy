@@ -135,6 +135,9 @@ type Config struct {
 	// FirstServerFunc, when set, gives FirstServer at each join instead, so it can change while
 	// the listener runs (/beacon reload).
 	FirstServerFunc func() string
+	// OnlyAllowedFunc, when set and true at a join, refuses a player the first server's allowed
+	// list leaves out (OnlyAllowedMessage) instead of sending them on to another server.
+	OnlyAllowedFunc func() bool
 
 	Log *slog.Logger
 }

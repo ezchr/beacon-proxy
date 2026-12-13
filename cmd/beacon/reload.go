@@ -120,7 +120,7 @@ func reloadConfig() []string {
 	cur.SeamlessSwitches = next.SeamlessSwitches
 	cur.Moderation = next.Moderation
 	cur.HostName, cur.FriendsWorldName, cur.MaxPlayers = next.HostName, next.FriendsWorldName, next.MaxPlayers
-	cur.PlayerCount, cur.FirstServer = next.PlayerCount, next.FirstServer
+	cur.PlayerCount, cur.FirstServer, cur.OnlyAllowed = next.PlayerCount, next.FirstServer, next.OnlyAllowed
 	if extras != nil {
 		cur.ExtraBroadcasts = next.ExtraBroadcasts
 	}

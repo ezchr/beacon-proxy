@@ -65,6 +65,7 @@ The Friends-tab world, hosted by the account in `token.json` ([Friends tab](frie
 | `listing-toggle` | `true` \| `false` | `true` | admins may hide the world with `/broadcast off` |
 | `player-count` | `"world"` \| `"server"` \| `"network"` | `"world"` | count the world shows: players who joined through it, players on its server, or everyone |
 | `server` | server name | `try`'s first | where this world's players join first |
+| `only-allowed` | `true` \| `false` | `false` | true: a player who isn't on `server`'s `allowed` list is disconnected with "This world is invite-only." instead of being sent to another server. Only joins through this world; direct IP and other worlds are not affected. A server with no `allowed` list lets everyone in. `/beacon reload` applies it |
 | `update-interval-seconds` | number | `30` | how often the world on the Friends tab is refreshed |
 | `token-file` | | | ignored: the main world's account is always `token.json` |
 
@@ -80,6 +81,7 @@ Another world on another Xbox account. `beacon accounts add <name>` signs it in 
 | `host-name` | text | `[broadcast]`'s | host name |
 | `server` | server name | `try`'s first | where its players join first |
 | `player-count` | as in `[broadcast]` | `[broadcast]`'s | count it shows |
+| `only-allowed` | `true` \| `false` | `false` | as in `[broadcast]`, for this world (not inherited) |
 | `inviters` | list of other broadcasts' `name`s | `[]` | as `inviter`, for several accounts: each joins this world's newest session (not the world) and they send this world's invites in turn, one each at a time |
 | `members` | list of other broadcasts' `name`s | `[]` | each of these accounts joins this world's newest session (not the world) and makes it its activity, so its friends see this world on their Friends tab, through it. Keep their own worlds off (`/broadcast off <name>`): an account has one activity |
 | `inviter` | another broadcast's `name` | `""` | that broadcast's account joins this world's newest session as a member (not the world), moves to each new session as it rolls over, and sends this world's invites from there. It sends the host a friend request first, since joining needs friendship |

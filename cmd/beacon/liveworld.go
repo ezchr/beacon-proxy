@@ -15,6 +15,7 @@ type worldSettings struct {
 	MaxPlayers  int    // show-max-players
 	PlayerCount string // "world", "server" or "network"
 	Server      string // the server its players join first
+	OnlyAllowed bool   // refuse players its server does not allow
 }
 
 func worldSettingsOf(cfg FileConfig) worldSettings {
@@ -24,6 +25,7 @@ func worldSettingsOf(cfg FileConfig) worldSettings {
 		MaxPlayers:  cfg.MaxPlayers,
 		PlayerCount: cfg.PlayerCount,
 		Server:      cfg.FirstServer,
+		OnlyAllowed: cfg.OnlyAllowed,
 	}
 }
 
@@ -34,6 +36,7 @@ func (s worldSettings) apply(cfg FileConfig) FileConfig {
 	cfg.MaxPlayers = s.MaxPlayers
 	cfg.PlayerCount = s.PlayerCount
 	cfg.FirstServer = s.Server
+	cfg.OnlyAllowed = s.OnlyAllowed
 	return cfg
 }
 
@@ -49,6 +52,9 @@ func (s worldSettings) changes(old worldSettings) []string {
 	str("host-name", old.HostName, s.HostName)
 	str("server", old.Server, s.Server)
 	str("player-count", cmp.Or(old.PlayerCount, "world"), cmp.Or(s.PlayerCount, "world"))
+	if old.OnlyAllowed != s.OnlyAllowed {
+		out = append(out, fmt.Sprintf("only-allowed %t -> %t", old.OnlyAllowed, s.OnlyAllowed))
+	}
 	if old.MaxPlayers != s.MaxPlayers {
 		out = append(out, fmt.Sprintf("show-max-players %d -> %d", old.MaxPlayers, s.MaxPlayers))
 	}

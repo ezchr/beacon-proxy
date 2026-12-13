@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -203,5 +204,49 @@ func TestAdvertisedPlayersFollowsMode(t *testing.T) {
 	cfg.ReadPlayers.Store(9)
 	if got := advertisedPlayers(cfg); got != 3 {
 		t.Fatalf("world mode: %d", got)
+	}
+}
+
+func TestOnlyAllowedConfig(t *testing.T) {
+	inDir(t)
+	_ = os.WriteFile(tomlConfigFile, []byte(`
+mode = "relay"
+[servers]
+cpvp = { address = "127.0.0.1:19142", allowed = ["1"] }
+pvp = "127.0.0.1:19133"
+try = ["pvp"]
+[broadcast]
+server = "cpvp"
+only-allowed = true
+[[broadcast.extra]]
+name = "skygen"
+token-file = "tokens/skygen.json"
+server = "pvp"
+[[broadcast.extra]]
+name = "closed"
+token-file = "tokens/closed.json"
+only-allowed = true
+`), 0o644)
+	cfg, err := loadBeaconConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.OnlyAllowed || cfg.ExtraBroadcasts[0].OnlyAllowed || !cfg.ExtraBroadcasts[1].OnlyAllowed {
+		t.Fatalf("only-allowed: %v %+v", cfg.OnlyAllowed, cfg.ExtraBroadcasts)
+	}
+	// Extras do not inherit it from [broadcast].
+	if cfg.ExtraBroadcasts[0].forBroadcast(cfg).OnlyAllowed {
+		t.Fatal("extra inherited only-allowed")
+	}
+	// It reloads like the other world settings.
+	resetLiveWorlds()
+	next := cfg
+	next.OnlyAllowed = false
+	out := reloadWorlds(cfg, next, nil)
+	if !strings.Contains(strings.Join(out, "\n"), "only-allowed true -> false") {
+		t.Errorf("output %q", out)
+	}
+	if liveWorldFor(primaryBroadcast, cfg).settings().OnlyAllowed {
+		t.Error("not applied")
 	}
 }
