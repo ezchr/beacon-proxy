@@ -240,6 +240,7 @@ func handleNetwork(ctx context.Context, conn backendConn, isNetherNet bool, cfg 
 		time.Sleep(time.Second)
 		return
 	}
+	baseLog := log // without the player: for what outlives this session (the skin uploader)
 	log = log.With("player", id.DisplayName)
 	log.Info("player authenticated via xbox live", "xuid", id.XUID, "serverAddress", client.ClientData().ServerAddress)
 	logLoginSize(log, client.RawLoginPacket(), client.ClientData())
@@ -326,7 +327,7 @@ func handleNetwork(ctx context.Context, conn backendConn, isNetherNet bool, cfg 
 		}
 	}
 	// The servers only get the relay's re-signed login, which GeyserMC's skin API refuses.
-	uploadSkin(client.RawLoginPacket(), log)
+	uploadSkin(client.RawLoginPacket(), baseLog)
 	if lr, ok := conn.(latencyReporter); ok {
 		entry := registerPing(id.XUID, lr)
 		defer unregisterPing(id.XUID, entry)
@@ -569,34 +570,10 @@ func (s *switchSession) join() error {
 	s.ptUnion = u
 	// The player joins the first server in order that answers with a world; the others are tried in
 	// turn while the client loads the resource packs.
-	type dialed struct {
-		l      *link
-		server ServerConfig
-		err    error
-	}
-	dialCh := make(chan dialed, 1)
-	go func() {
-		defer s.recoverSession("join dial")
-		var last error
-		for _, server := range order {
-			l, err := s.openLink(server, true)
-			if err == nil {
-				select {
-				case <-l.started:
-					dialCh <- dialed{l: l, server: server}
-					return
-				case <-l.closed:
-					err = l.err
-				case <-time.After(backendDialTimeout):
-					l.close()
-					err = errors.New("no StartGame")
-				}
-			}
-			last = fmt.Errorf("%s: %w", server.Name, err)
-			s.log.Info("network: could not join a server, trying the next", "server", server.Name, "err", err)
-		}
-		dialCh <- dialed{err: last}
-	}()
+	// The dial is taken by join or, on every early return, closed by release: a link left open kept
+	// a half-joined player on the backend, which then refused that player's next logins.
+	jd := s.startJoinDial(order, func(server ServerConfig) (*link, error) { return s.openLink(server, true) })
+	defer jd.release()
 
 	if s.host != nil {
 		// A split-screen player: the console has the packs already, and no handshake (as BDS).
@@ -606,11 +583,17 @@ func (s *switchSession) join() error {
 	} else {
 		s.n.rememberPacks(s.id.XUID, prints)
 	}
-	d := <-dialCh
+	d := jd.take()
 	if d.err != nil {
 		return d.err
 	}
 	l, server := d.l, d.server
+	kept := false // s.cur owns the link once set; until then an error return closes it
+	defer func() {
+		if !kept {
+			l.close()
+		}
+	}()
 	s.loginServer = server.Name
 	if s.host == nil {
 		// The server just sent its StartGame: its print may differ from the one taken before the
@@ -638,6 +621,7 @@ func (s *switchSession) join() error {
 	}
 	s.setItems(l)
 	s.cur = l
+	kept = true
 	s.mu.Unlock()
 
 	// The client always numbers blocks by the union's palette: a server numbering by network hashes

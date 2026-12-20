@@ -38,7 +38,9 @@ type skinUploader struct {
 
 var skins = &skinUploader{wake: make(chan struct{}, 1)}
 
-// uploadSkin queues a player's raw login packet (header included) for upload.
+// uploadSkin queues a player's raw login packet (header included) for upload. log must not carry a
+// player: the uploader is shared and keeps the first caller's logger, so a per-player logger put that
+// player's name on every later upload's result (player=LuluGhouls with Ahmcraf's xuid).
 //
 // BEACON_NO_SKIN_UPLOAD=1 turns uploads off, for test clients whose made-up skin must not replace an
 // account's real one in the API.
