@@ -18,6 +18,7 @@ import (
 
 	"github.com/df-mc/go-nethernet"
 	"github.com/ezchr/beacon-proxy/internal/session"
+	"github.com/pion/webrtc/v4"
 )
 
 // This file implements the dial half of Bedrock's HTTP-based NetherNet signaling, which is how
@@ -267,6 +268,8 @@ func DialNetherNetBackend(ctx context.Context, address string, identity *nethern
 		// request/response, so every local candidate must already be in the offer. See the
 		// httpSignaling doc comment.
 		DisableTrickleICE: true,
+		// local ICE credentials: fresh per connection in libwebrtc format instead of pion's 16 / 32 letters
+		SettingEngine: &webrtc.SettingEngine{},
 	}
 
 	// normalized is passed as the dialer's networkID because for this transport the remote

@@ -95,11 +95,12 @@ func StartDirectIP(ctx context.Context, cfg DirectIPConfig) error {
 	connCtx := func(parent context.Context, _ *nethernet.Conn) (context.Context, context.CancelFunc) {
 		return context.WithTimeout(parent, 30*time.Second)
 	}
-	settings, err := netherNetSettings(cfg.Relay)
-	if err != nil {
+	settings := webrtc.SettingEngine{}
+	// local ICE credentials: fresh per connection in libwebrtc format (go-nethernet SettingEngine)
+	// netherNetSettings adds the shared UDP port and IPv4-only candidates.
+	if err := netherNetSettings(&settings, cfg.Relay); err != nil {
 		return err
 	}
-	api := webrtc.NewAPI(webrtc.WithSettingEngine(settings))
 
 	var issueIdentity func(context.Context) (*nethernet.Identity, error)
 	if cfg.KeyFile != "" {
@@ -113,7 +114,7 @@ func StartDirectIP(ctx context.Context, cfg DirectIPConfig) error {
 		IssueServerIdentity: issueIdentity,
 		Log:                 log,
 		ConnContext:         connCtx,
-		API:                 api,
+		SettingEngine:       &settings,
 		// Required for HTTP signaling: the entire offer/answer exchange is one request/response,
 		// so all local candidates must be gathered before the answer is written.
 		DisableTrickleICE: true,

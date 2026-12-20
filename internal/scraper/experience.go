@@ -154,8 +154,6 @@ func scrapeExperience(ctx context.Context, j experienceJoin, authSession *sessio
 	dialCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
 	settings := webrtc.SettingEngine{}
-	settings.SetICECredentials(randomICEString(4), randomICEString(24))
-	api := webrtc.NewAPI(webrtc.WithSettingEngine(settings))
 	dialer := minecraft.Dialer{
 		TokenSource:          tokSrc,
 		ErrorLog:             log,
@@ -163,7 +161,7 @@ func scrapeExperience(ctx context.Context, j experienceJoin, authSession *sessio
 	}
 	netherNet := minecraft.NetherNet{
 		Signaling: sig,
-		Dialer:    nethernet.Dialer{API: api, Log: log, AllowIdentitylessServer: true},
+		Dialer:    nethernet.Dialer{SettingEngine: &settings, Log: log, AllowIdentitylessServer: true},
 		Log:       log,
 	}
 	conn, err := dialer.DialContextNetwork(dialCtx, netherNet, j.NetherNetID)

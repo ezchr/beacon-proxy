@@ -23,13 +23,12 @@ var (
 // netherNetSettings returns the WebRTC settings for connections players open to this process:
 // IPv4 candidates only unless cfg.NetherNetIPv6, and, when cfg.NetherNetUDPPort is set, every
 // connection on that one UDP port (a mux tells them apart by ICE username).
-func netherNetSettings(cfg Config) (webrtc.SettingEngine, error) {
-	return netherNetSettingsWith(cfg, false)
+func netherNetSettings(settings *webrtc.SettingEngine, cfg Config) error {
+	return netherNetSettingsWith(settings, cfg, false)
 }
 
 // netherNetSettingsWith is netherNetSettings, with loopback candidates for tests on one machine.
-func netherNetSettingsWith(cfg Config, loopback bool) (webrtc.SettingEngine, error) {
-	settings := webrtc.SettingEngine{}
+func netherNetSettingsWith(settings *webrtc.SettingEngine, cfg Config, loopback bool) error {
 	networks := []webrtc.NetworkType{webrtc.NetworkTypeUDP4}
 	iceNetworks := []ice.NetworkType{ice.NetworkTypeUDP4}
 	if cfg.NetherNetIPv6 {
@@ -42,12 +41,7 @@ func netherNetSettingsWith(cfg Config, loopback bool) (webrtc.SettingEngine, err
 	}
 
 	if cfg.NetherNetUDPPort <= 0 {
-		// A random port per connection. The fixed 4-character ICE username matches what Bedrock's
-		// own implementation emits; pion's 16-character default may exceed what the client's STUN
-		// parser accepts. With the mux below this cannot be used: the mux routes packets by the
-		// local username, so every connection needs its own.
-		settings.SetICECredentials(randomICEString(4), randomICEString(24))
-		return settings, nil
+		return nil // a random port per connection
 	}
 
 	key := fmt.Sprintf("%d/%v/%v", cfg.NetherNetUDPPort, cfg.NetherNetIPv6, loopback)
@@ -61,11 +55,11 @@ func netherNetSettingsWith(cfg Config, loopback bool) (webrtc.SettingEngine, err
 		}
 		m, err := ice.NewMultiUDPMuxFromPort(cfg.NetherNetUDPPort, opts...)
 		if err != nil {
-			return settings, fmt.Errorf("listen on nethernet udp port %d: %w", cfg.NetherNetUDPPort, err)
+			return fmt.Errorf("listen on nethernet udp port %d: %w", cfg.NetherNetUDPPort, err)
 		}
 		mux = m
 		sharedMuxes[key] = mux
 	}
 	settings.SetICEUDPMux(mux)
-	return settings, nil
+	return nil
 }

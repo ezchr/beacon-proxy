@@ -93,7 +93,8 @@ func testHiveLike(t *testing.T, cfg Config) {
 		pc.Close()
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	settings, err := netherNetSettingsWith(cfg, true)
+	var settings webrtc.SettingEngine
+	err := netherNetSettingsWith(&settings, cfg, true)
 	if err != nil {
 		t.Fatal(err)
 	}

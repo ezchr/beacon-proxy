@@ -171,8 +171,7 @@ func scrapeWorld(ctx context.Context, tokSrc oauth2.TokenSource, authSession *se
 	// offering into a real Bedrock/BDS-hosted session (not the earlier Dragonfly throwaway tests,
 	// which apparently tolerated default pion settings), so it needs the same treatment.
 	settings := webrtc.SettingEngine{}
-	settings.SetICECredentials(randomICEString(4), randomICEString(24))
-	api := webrtc.NewAPI(webrtc.WithSettingEngine(settings))
+	// local ICE credentials: fresh per connection in libwebrtc format (go-nethernet SettingEngine)
 
 	dialCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
@@ -192,7 +191,7 @@ func scrapeWorld(ctx context.Context, tokSrc oauth2.TokenSource, authSession *se
 	}
 	netherNet := minecraft.NetherNet{
 		Signaling: sig,
-		Dialer:    nethernet.Dialer{API: api, Log: log, AllowIdentitylessServer: true},
+		Dialer:    nethernet.Dialer{SettingEngine: &settings, Log: log, AllowIdentitylessServer: true},
 		Log:       log,
 	}
 	// Join in the host's own version: a host on a newer one turns an older client away.
