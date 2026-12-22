@@ -67,6 +67,7 @@ type switchSession struct {
 	rejoining atomic.Bool
 
 	wmu       sync.Mutex // client writes
+	writes    uint64     // of them, wmu held
 	forwardMu sync.Mutex // backend forwarding and world resets must not overtake one another
 
 	mu sync.Mutex
@@ -402,6 +403,8 @@ func (s *switchSession) serverName() string {
 	return s.cur.server.Name
 }
 
+var errClientBehind = errors.New("too much unsent data")
+
 func (s *switchSession) writeClient(pks ...[]byte) error {
 	if s.host != nil { // a split-screen player: the host's connection, addressed to their sub-client
 		out := make([][]byte, len(pks))
@@ -413,6 +416,13 @@ func (s *switchSession) writeClient(pks ...[]byte) error {
 	s.debugSent("to-client", pks)
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
+	if s.writes++; s.writes%64 == 0 {
+		if n := unsent(s.conn); n > maxClientQueue {
+			go s.cancel(fmt.Errorf("the client does not keep up: %d MB not sent yet", n>>20))
+			abortLogin(s.conn)
+			return errClientBehind
+		}
+	}
 	return s.client.WritePackets(pks)
 }
 
@@ -650,15 +660,39 @@ func (s *switchSession) join() error {
 	return nil
 }
 
+const (
+	packStallTimeout  = 5 * time.Minute  // without a packet on the pack screen
+	packScreenTimeout = 45 * time.Minute // the whole pack screen
+	maxPackQueue      = 8 << 20
+	// maxClientQueue is the most unsent data kept for a client: past it, it no longer keeps up.
+	maxClientQueue = 64 << 20
+)
+
+// unsent is how many bytes written to conn its peer has not taken yet, 0 when the transport can't tell.
+func unsent(conn net.Conn) uint64 {
+	if b, ok := conn.(interface{ BufferedAmount() uint64 }); ok {
+		return b.BufferedAmount()
+	}
+	return 0
+}
+
 // packScreen gives the client the union's resource packs: the relay serves them itself.
 func (s *switchSession) packScreen(u *union) error {
 	s.sendClient(&packet.PlayStatus{Status: packet.PlayStatusLoginSuccess}, u.packsInfo)
-	_ = s.conn.SetReadDeadline(time.Now().Add(5 * time.Minute))
-	defer s.conn.SetReadDeadline(time.Time{})
+	packStart := time.Now()
+	// Aborted, not a read deadline: NetherNet has none.
+	stalled := time.AfterFunc(packStallTimeout, func() {
+		s.cancel(errors.New("no answer on the resource pack screen"))
+		abortLogin(s.conn)
+	})
+	defer stalled.Stop()
 	for {
 		pks, err := s.client.ReadPackets()
 		if err != nil {
 			return err
+		}
+		if left := packScreenTimeout - time.Since(packStart); left > 0 {
+			stalled.Reset(min(packStallTimeout, left))
 		}
 		for _, raw := range pks {
 			id, payload, err := splitPacket(raw)
@@ -708,6 +742,15 @@ func (s *switchSession) packScreen(u *union) error {
 				data, err := p.chunk(off, end)
 				if err != nil {
 					return fmt.Errorf("pack %s chunk %d: %w", pk.UUID, pk.ChunkIndex, err)
+				}
+				// The client gets the next chunk once it has taken most of those before: a slow one, or one
+				// that asks without reading, must not queue the whole pack here again and again.
+				for unsent(s.conn) > maxPackQueue {
+					select {
+					case <-s.ctx.Done():
+						return context.Cause(s.ctx)
+					case <-time.After(20 * time.Millisecond):
+					}
 				}
 				s.sendClient(&packet.ResourcePackChunkData{UUID: pk.UUID, ChunkIndex: uint32(pk.ChunkIndex), DataOffset: uint64(off), Data: data})
 			case packet.IDClientCacheStatus:
@@ -997,11 +1040,19 @@ func (s *switchSession) backendGone(l *link) {
 // server list: the player goes to the first other server (the default one first), for example
 // while their server restarts. Only with none left are they disconnected.
 func (s *switchSession) moveAway(from, reason string) {
-	for _, other := range s.moveAwayOrder(from) {
+	s.moveAwayTo(from, reason, s.moveAwayOrder(from), false)
+}
+
+// moveAwayTo is moveAway over the servers left to try; again: one before them could not be reached.
+func (s *switchSession) moveAwayTo(from, reason string, order []ServerConfig, again bool) {
+	for i, other := range order {
 		s.log.Info("network: server ended the connection, moving the player to another server", "server", from, "to", other.Name, "reason", reason)
-		if err := s.requestSwitch(other, reason); err == nil {
+		if err := s.requestSwitchElse(other, reason, again, func() { s.moveAwayTo(from, reason, order[i+1:], true) }); err == nil {
 			return
 		}
+	}
+	if again {
+		reason = serverDownMessage // the reason is in their chat already
 	}
 	s.disconnect(reason)
 }
@@ -1511,10 +1562,16 @@ func (s *switchSession) trackLink(lk protocol.EntityLink) {
 // requestSwitch moves the player to a server in the background. reason, when set, is why their
 // server sent them away (shown to them).
 func (s *switchSession) requestSwitch(server ServerConfig, reason string) error {
+	return s.requestSwitchElse(server, reason, false, nil)
+}
+
+// requestSwitchElse is requestSwitch with what to do for a player left without a server because the
+// move failed (nil: disconnect them). told: they have seen the reason.
+func (s *switchSession) requestSwitchElse(server ServerConfig, reason string, told bool, orElse func()) error {
 	if err := s.checkSwitch(server, reason); err != nil {
 		return err
 	}
-	go s.switchTo(server, reason)
+	go s.switchToElse(server, reason, told, orElse)
 	return nil
 }
 

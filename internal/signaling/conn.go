@@ -21,8 +21,10 @@ type Conn struct {
 
 	credentials atomic.Pointer[nethernet.Credentials]
 	ready       chan struct{}
+	readyOnce   sync.Once
 
-	once sync.Once
+	once   sync.Once
+	closed chan struct{} // by Close: read may be waiting to hand out a signal
 
 	signals chan *nethernet.Signal
 }
@@ -94,7 +96,7 @@ func (c *Conn) read(cancel context.CancelCauseFunc) {
 				continue
 			}
 			c.credentials.Store(&credentials)
-			close(c.ready)
+			c.readyOnce.Do(func() { close(c.ready) }) // renewed credentials come again
 		case MessageTypeSignal:
 			s := &nethernet.Signal{}
 			if err := s.UnmarshalText([]byte(message.Data)); err != nil {
@@ -107,7 +109,12 @@ func (c *Conn) read(cancel context.CancelCauseFunc) {
 				c.d.Log.Error("error parsing network ID of signal", internal.ErrAttr(err))
 				continue
 			}
-			c.signals <- s
+			select {
+			case c.signals <- s:
+			case <-c.closed:
+				cancel(websocket.CloseError{Code: websocket.StatusNormalClosure})
+				return
+			}
 		default:
 			c.d.Log.Warn("received message for unknown type", "message", message)
 		}
@@ -120,6 +127,7 @@ func (c *Conn) write(m Message) error {
 
 func (c *Conn) Close() (err error) {
 	c.once.Do(func() {
+		close(c.closed)
 		err = c.conn.Close(websocket.StatusNormalClosure, "")
 	})
 	return err

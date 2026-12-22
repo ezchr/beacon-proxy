@@ -67,18 +67,11 @@ func (conn *ProxyConn) Login(clientData login.ClientData, session *session.Sessi
 	conn.identityData = identityData
 	conn.loginPk = &packet.Login{ConnectionRequest: request, ClientProtocol: protocol}
 
-	done := make(chan struct{})
-	go func() {
-		select {
-		case <-ctx.Done():
-			conn.conn.Close()
-			err = ctx.Err()
-		case <-done:
-			return
-		}
-	}()
+	stop := context.AfterFunc(ctx, func() { conn.conn.Close() })
 	err = conn.ReadLoop()
-	done <- struct{}{}
+	if !stop() && err != nil {
+		return ctx.Err() // the timeout closed the connection
+	}
 	return err
 }
 

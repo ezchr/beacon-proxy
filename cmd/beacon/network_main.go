@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ezchr/beacon-proxy/internal/atomicfile"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -197,7 +198,7 @@ func (g *listingGate) set(worlds []string, on bool) error {
 	}
 	off := slices.Sorted(maps.Keys(next))
 	b, _ := json.Marshal(map[string]any{"off": off})
-	if err := os.WriteFile(g.path, b, 0o644); err != nil {
+	if err := atomicfile.WriteFile(g.path, b, 0o644); err != nil {
 		return fmt.Errorf("save state: %w", err)
 	}
 	g.off = next

@@ -7,7 +7,9 @@ import (
 	"io"
 	"log/slog"
 	mrand "math/rand/v2"
+	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -68,6 +70,8 @@ type httpSignalingServer struct {
 
 	mux *http.ServeMux
 
+	offers offerLimit
+
 	// pending maps an in-flight negotiation to the channel handleOffer is blocked on.
 	pending   map[connectionKey]chan *nethernet.Signal
 	pendingMu sync.RWMutex
@@ -75,6 +79,62 @@ type httpSignalingServer struct {
 	// notifier is the single registered Listener that receives offers.
 	notifier   nethernet.Notifier
 	notifierMu sync.RWMutex
+}
+
+// offerLimit bounds the join offers of one address. Each takes one of the listener's few negotiations
+// for up to 30 seconds, connected or not, so without it one address could keep everyone else out.
+type offerLimit struct {
+	mu    sync.Mutex
+	m     map[string][]time.Time
+	swept time.Time
+}
+
+const (
+	maxOffers   = 16 // per address in offerWindow: a household or a small NAT, with retries
+	offerWindow = 30 * time.Second
+)
+
+func (l *offerLimit) allow(remote string, now time.Time) bool {
+	host, _, err := net.SplitHostPort(remote)
+	if err != nil {
+		host = remote
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || ip.IsLoopback() {
+		return true // a proxy or a tool on this machine
+	}
+	key := addressKey(ip)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.m == nil {
+		l.m = map[string][]time.Time{}
+	}
+	old := func(t time.Time) bool { return now.Sub(t) > offerWindow }
+	if now.Sub(l.swept) > offerWindow {
+		l.swept = now
+		for k, at := range l.m {
+			if at = slices.DeleteFunc(at, old); len(at) == 0 {
+				delete(l.m, k)
+			} else {
+				l.m[k] = at
+			}
+		}
+	}
+	at := slices.DeleteFunc(l.m[key], old)
+	if len(at) >= maxOffers {
+		l.m[key] = at
+		return false
+	}
+	l.m[key] = append(at, now)
+	return true
+}
+
+// addressKey is what an address is counted by: itself, or its /64 for IPv6, which one line gets whole.
+func addressKey(ip net.IP) string {
+	if ip.To4() == nil {
+		return ip.Mask(net.CIDRMask(64, 128)).String()
+	}
+	return ip.String()
 }
 
 // connectionKey uniquely identifies one in-progress negotiation.
@@ -135,6 +195,11 @@ func (s *httpSignalingServer) handleOffer(w http.ResponseWriter, req *http.Reque
 		return
 	}
 	log := s.log.With("networkID", networkID, "remote", req.RemoteAddr)
+	if !s.offers.allow(req.RemoteAddr, time.Now()) {
+		log.Debug("direct-ip join: too many offers from this address")
+		writeText(w, http.StatusTooManyRequests, "Too many requests")
+		return
+	}
 
 	req.Body = http.MaxBytesReader(w, req.Body, maxSDPBodySize)
 	offer, err := io.ReadAll(req.Body)

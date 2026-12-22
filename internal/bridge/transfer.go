@@ -87,7 +87,24 @@ func otherDimension(from, to int32) int32 {
 const serverDownMessage = "The server is restarting. Join again in a minute."
 
 func (s *switchSession) switchTo(server ServerConfig, reason string) {
+	s.switchToElse(server, reason, false, nil)
+}
+
+// switchToElse is switchTo; see requestSwitchElse.
+func (s *switchSession) switchToElse(server ServerConfig, reason string, told bool, orElse func()) {
 	defer s.recoverSession("switchTo")
+	if !s.tryMove(server, reason, told) {
+		return
+	}
+	if orElse != nil {
+		orElse()
+		return
+	}
+	s.disconnect(serverDownMessage)
+}
+
+// tryMove moves the player to server. It reports true when that failed and they have no server left.
+func (s *switchSession) tryMove(server ServerConfig, reason string, told bool) (stranded bool) {
 	s.switchMu.Lock()
 	defer s.switchMu.Unlock()
 	s.mu.Lock()
@@ -95,14 +112,14 @@ func (s *switchSession) switchTo(server ServerConfig, reason string) {
 	already := reason == "" && s.cur != nil && strings.EqualFold(s.cur.server.Name, server.Name)
 	s.mu.Unlock()
 	if busy || already {
-		return // a second /server while the first move runs, or one to where the player already is
+		return false // a second /server while the first move runs, or one to where the player already is
 	}
 	if !server.Allows(s.id.XUID) {
 		s.message("<red>%s</red>", closedServerMessage)
-		return
+		return false
 	}
 	start := time.Now()
-	if reason != "" {
+	if reason != "" && !told {
 		s.kickReason(reason)
 	}
 	if s.host == nil && s.packsOutdated(server) {
@@ -110,13 +127,13 @@ func (s *switchSession) switchTo(server ServerConfig, reason string) {
 		// new ones since this login): it joins again first and downloads them on the way, instead
 		// of landing and being sent to join again from there.
 		s.packRejoin(server, time.Second)
-		return
+		return false
 	}
 	if s.n.packRejoinNeeded(server, s.packsFor) {
 		// Its resource packs are given only to players joining to go there: the client joins
 		// again for them (every move comes here: /server, /send, menus, moves away).
 		s.packRejoin(server, time.Second)
-		return
+		return false
 	}
 	s.message("<grey>Connecting you to %s...</grey>", server.Name)
 	l, err := s.openLink(server, false)
@@ -130,7 +147,7 @@ func (s *switchSession) switchTo(server ServerConfig, reason string) {
 			err = fmt.Errorf("no answer")
 		case <-s.ctx.Done():
 			l.close()
-			return
+			return false
 		}
 	}
 	if err != nil {
@@ -141,13 +158,17 @@ func (s *switchSession) switchTo(server ServerConfig, reason string) {
 		s.mu.Unlock()
 		// The technical reason is in the log above; players get a plain one.
 		if gone {
-			s.disconnect(serverDownMessage)
-			return
+			return true
 		}
 		s.message("<red>%s is not reachable right now. Try again in a minute.</red>", server.Name)
-		return
+		return false
 	}
-	s.moveWithLink(l, server, start, time.Since(start))
+	if s.moveWithLink(l, server, start, time.Since(start)) {
+		return false
+	}
+	s.mu.Lock() // refused: its settings don't fit this client
+	defer s.mu.Unlock()
+	return (s.cur == nil || isClosed(s.cur)) && s.hold == nil && s.transfer == nil
 }
 
 // moveWithLink moves the player onto l, a link to server that just sent its StartGame, through the

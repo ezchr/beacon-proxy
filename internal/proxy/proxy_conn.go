@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/go-jose/go-jose/v4"
@@ -29,7 +30,13 @@ var (
 )
 
 type ProxyConn struct {
-	conn        packetReader
+	conn packetReader
+	// writeMu serializes writes: the encoder's encryption counter and the version translation keep
+	// state, and packets are written to one peer from several goroutines.
+	writeMu sync.Mutex
+	// loginKey is the key this client proved it holds: its login's, checked against the transport's
+	// key or by the encryption handshake. nil when nothing proved it.
+	loginKey    *ecdsa.PublicKey
 	authEnabled bool
 
 	enc *packet.Encoder
@@ -70,8 +77,6 @@ type ProxyConn struct {
 	// client-facing side, sent) and Minecraft-level encryption was turned on for this connection.
 	// See EncryptionEnabled.
 	encryptionEnabled bool
-
-	hdr *packet.Header
 
 	pool packet.Pool
 
@@ -134,9 +139,8 @@ func NewProxyConn(conn packetReader, isNethernet bool) *ProxyConn {
 	for i, pk := range packet.NewClientPool() {
 		pool[i] = pk
 	}
-	c := &ProxyConn{conn: conn, nethernet: isNethernet, hdr: &packet.Header{}, enc: packet.NewEncoder(conn), dec: packet.NewDecoder(conn), pool: pool, compression: DefaultCompression}
-	c.dec.DisableBatchPacketLimit()
-	return c
+	c := &ProxyConn{conn: conn, nethernet: isNethernet, enc: packet.NewEncoder(conn), dec: packet.NewDecoder(conn), pool: pool, compression: DefaultCompression}
+	return c // the packets-per-batch limit stays on until a server is on the other end (handleNetworkSettings)
 }
 
 func (c *ProxyConn) IdentityData() login.IdentityData {
@@ -380,6 +384,8 @@ func (c *ProxyConn) translateIn(pks [][]byte) [][]byte {
 
 // WritePackets writes packets in the relay's version to the peer, in the peer's version.
 func (c *ProxyConn) WritePackets(pks [][]byte) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
 	if c.wire != nil {
 		dir := fromClient
 		if c.nethernet {
@@ -459,6 +465,7 @@ func (conn *ProxyConn) handleLogin(pk *packet.Login) error {
 				_ = conn.WritePacket(&packet.Disconnect{Reason: packet.DisconnectReasonNotAuthenticated})
 				return errors.New("login key does not match the key the NetherNet connection proved")
 			}
+			conn.loginKey = pub
 			if conn.skipSecureTransportEncryption {
 				encrypt = false
 			}
@@ -468,6 +475,7 @@ func (conn *ProxyConn) handleLogin(pk *packet.Login) error {
 		if err := conn.enableEncryption(authResult.PublicKey); err != nil {
 			return fmt.Errorf("enable encryption: %w", err)
 		}
+		conn.loginKey = authResult.PublicKey // the client can only go on with the private key
 	}
 	return conn.handleClientToServerHandshake()
 }
@@ -486,9 +494,13 @@ func (conn *ProxyConn) handleRequestNetworkSettings(pk *packet.RequestNetworkSet
 		return fmt.Errorf("send NetworkSettings: %w", err)
 	}
 	conn.enc.EnableCompression(conn.compression, DefaultCompressionThreshold)
-	conn.dec.EnableCompression(conn.compression, 1024*1024*1024)
+	// A client gets here before any login: a small batch must not unpack to gigabytes.
+	conn.dec.EnableCompression(conn.compression, maxClientBatch)
 	return nil
 }
+
+// maxClientBatch is the most a client's batch may unpack to (gophertunnel's own limit for clients).
+const maxClientBatch = packet.DefaultMaxDecompressedLen
 
 // handleNetworkSettings handles an incoming NetworkSettings packet, enabling compression for future packets.
 func (conn *ProxyConn) handleNetworkSettings(pk *packet.NetworkSettings) error {
@@ -498,6 +510,7 @@ func (conn *ProxyConn) handleNetworkSettings(pk *packet.NetworkSettings) error {
 	}
 	conn.enc.EnableCompression(alg, int(pk.CompressionThreshold))
 	conn.dec.EnableCompression(alg, 1024*1024*1024)
+	conn.dec.DisableBatchPacketLimit() // a server's batches can be large
 	if conn.loginPk != nil {
 		conn.WritePacket(conn.loginPk)
 	}
@@ -557,8 +570,7 @@ func (conn *ProxyConn) handleClientToServerHandshake() error {
 
 func (conn *ProxyConn) WritePacket(pk packet.Packet) error {
 	b := bytes.NewBuffer(nil)
-	conn.hdr.PacketID = pk.ID()
-	_ = conn.hdr.Write(b)
+	_ = (&packet.Header{PacketID: pk.ID()}).Write(b)
 
 	io := protocol.NewWriter(b, 0)
 	pk.Marshal(io)
@@ -568,8 +580,7 @@ func (conn *ProxyConn) WritePacket(pk packet.Packet) error {
 
 func WriteLegacyPacket[T packet.Packet](conn *ProxyConn, pk T, marshalFn func(io protocol.IO, pk T)) error {
 	b := bytes.NewBuffer(nil)
-	conn.hdr.PacketID = pk.ID()
-	_ = conn.hdr.Write(b)
+	_ = (&packet.Header{PacketID: pk.ID()}).Write(b)
 
 	io := protocol.NewWriter(b, 0)
 	marshalFn(io, pk)

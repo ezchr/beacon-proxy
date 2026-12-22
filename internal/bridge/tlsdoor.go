@@ -36,8 +36,16 @@ func (l *sniffListener) Accept() (net.Conn, error) {
 }
 
 func (l *sniffListener) loop() {
+	pause := time.Duration(0)
 	for {
 		c, err := l.Listener.Accept()
+		if ne, ok := err.(net.Error); ok && ne.Temporary() { //nolint:staticcheck // as net/http's Serve
+			// Such as too many open files: the door goes on once some are free again.
+			pause = min(max(2*pause, 5*time.Millisecond), time.Second)
+			time.Sleep(pause)
+			continue
+		}
+		pause = 0
 		if err != nil {
 			l.err = err
 			close(l.done)

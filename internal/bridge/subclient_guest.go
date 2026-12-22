@@ -53,8 +53,8 @@ func subClientHeader(raw []byte, sub byte) []byte {
 	return append(out, raw[n:]...)
 }
 
-// guestIdentity is the identity a split-screen player plays as. One with an Xbox account of its own
-// keeps it; one without (a local profile, or the host's identity again) gets one derived from the
+// guestIdentity is the identity a split-screen player plays as. One with an Xbox account of its own,
+// in a login bound to this connection's key (authed), keeps it; one without (a local profile, or the host's identity again) gets one derived from the
 // host's XUID and its sub-client id, the same every time, and a name from the host's.
 func guestIdentity(host login.IdentityData, sub byte, id login.IdentityData, authed bool) (login.IdentityData, bool) {
 	if authed && id.XUID != "" && id.XUID != host.XUID && id.DisplayName != "" {
@@ -221,7 +221,12 @@ func (s *switchSession) newGuest(sub byte, request []byte) (*switchSession, func
 		s.log.Info("network: split-screen guest login not signed by the host", "sub", sub)
 		return fail("Could not read your login.")
 	}
-	gid, derived := guestIdentity(s.id, sub, id, auth.XBOXLiveAuthenticated)
+	own := auth.XBOXLiveAuthenticated && s.client.ProvedKey(auth.PublicKey)
+	if auth.XBOXLiveAuthenticated && !own && id.XUID != s.id.XUID {
+		// A copied login would look the same: they play, but as the host's guest, not as that account.
+		s.log.Warn("network: split-screen login is signed with another key than this connection's, playing as a guest", "sub", sub, "claims", id.XUID, "name", id.DisplayName)
+	}
+	gid, derived := guestIdentity(s.id, sub, id, own)
 	n := s.n
 	ip := ""
 	if _, _, addr, _ := dcVerdict(s.conn.RemoteAddr()); addr != nil {

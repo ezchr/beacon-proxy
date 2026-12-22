@@ -54,4 +54,4 @@ require (
 
 replace github.com/sandertv/gophertunnel => github.com/ezchr/gophertunnel v1.63.1-0.20261210020142-2c5a5c97451b
 
-replace github.com/df-mc/go-nethernet => github.com/ezchr/go-nethernet v1.0.28
+replace github.com/df-mc/go-nethernet => github.com/ezchr/go-nethernet v1.0.29

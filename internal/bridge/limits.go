@@ -202,12 +202,12 @@ var (
 // players, after their login: without this, one address could open connection after connection
 // that never logs in, each holding transport memory until the client goes away.
 func holdPending(addr net.Addr) (release func(), ok bool) {
-	limit := currentLimits().SessionsPerIP
+	limit := pendingLimit()
 	ip := pendingIP(addr)
-	if limit <= 0 || ip == nil || ip.IsLoopback() {
+	if ip == nil || ip.IsLoopback() {
 		return func() {}, true
 	}
-	key := ip.String()
+	key := addressKey(ip)
 	pendingMu.Lock()
 	defer pendingMu.Unlock()
 	if pending[key] >= limit {
@@ -226,25 +226,35 @@ func holdPending(addr net.Addr) (release func(), ok bool) {
 	}, true
 }
 
+// maxPendingPerIP caps the connections of one address that have not logged in when sessions-per-ip is
+// off: all of them share 64 places (pendingLogins), so one address must not take every one.
+const maxPendingPerIP = 16
+
+func pendingLimit() int {
+	if n := currentLimits().SessionsPerIP; n > 0 {
+		return n
+	}
+	return maxPendingPerIP
+}
+
 // pendingIP is the address a connection is counted against before login: the player's own. A
 // connection through a TURN relay (an Xbox one, shared by many players) shows the relay's address
-// last, so it is counted against the address the relay names as the player's ("related"), and not
-// counted at all when there is none.
+// last, so it is counted against the address the relay names as the player's ("related"), or the
+// relay's own when that names none or the relay is not one to believe (trustedRelay).
 func pendingIP(addr net.Addr) net.IP {
 	ip, kind := remoteIP(addr)
 	if kind != "relay" {
 		return ip
 	}
 	s := addr.String()
-	i := strings.Index(s, " related ")
-	if i < 0 {
-		return nil
+	if i := strings.Index(s, " related "); i >= 0 && trustedRelay(ip) {
+		if m := addrIP.FindStringSubmatch(s[i:]); m != nil {
+			if related := publicIP(m[1] + m[2]); related != nil {
+				return related
+			}
+		}
 	}
-	m := addrIP.FindStringSubmatch(s[i:])
-	if m == nil {
-		return nil
-	}
-	return net.ParseIP(m[1] + m[2])
+	return ip
 }
 
 // refusePending closes a connection over its address's cap of connections not logged in yet,
@@ -262,7 +272,7 @@ func refusePending(log *slog.Logger, conn net.Conn) {
 	}
 	pendingLogged.Store(ip.String(), now)
 	log.Info("connection refused: too many connections not logged in from this IP (sessions-per-ip)",
-		"ip", ip, "limit", currentLimits().SessionsPerIP, "remote", remote)
+		"ip", ip, "limit", pendingLimit(), "remote", remote)
 }
 
 // abortLogin closes a connection at once (NetherNet's Abort skips the graceful close).

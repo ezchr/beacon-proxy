@@ -7,11 +7,14 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"github.com/ezchr/beacon-proxy/internal/atomicfile"
 	"hash/fnv"
 	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -1343,6 +1346,12 @@ const (
 // the list: refresh learns it with the rest of the server's content, so no join gets the new list
 // with the old stack and blocks. It reports whether the list or a pack changed, and the list.
 func (n *Network) downloadPacks(server string) (changed bool, list []byte, err error) {
+	defer func() {
+		if r := recover(); r != nil { // whatever a broken server sends, the relay goes on
+			n.Log.Error("network: reading a server's packs failed", "server", server, "panic", r, "stack", string(debug.Stack()))
+			err = fmt.Errorf("read packs: %v", r)
+		}
+	}()
 	s := n.server(server)
 	if s == nil {
 		return false, nil, fmt.Errorf("no server %q", server)
@@ -1358,7 +1367,8 @@ func (n *Network) downloadPacks(server string) (changed bool, list []byte, err e
 		return false, nil, err
 	}
 	defer conn.Close()
-	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Minute))
+	// Closed, not a read deadline: NetherNet has none.
+	defer time.AfterFunc(2*time.Minute, func() { conn.Close() }).Stop()
 
 	// A pack arrives in chunks, each with its place in the file. A server may answer the requests
 	// out of order (BDS does for a big pack), so a chunk goes where it says, not after the last.
@@ -1369,6 +1379,7 @@ func (n *Network) downloadPacks(server string) (changed bool, list []byte, err e
 		chunks uint32
 	}
 	downloads := map[string]*pending{}
+	asked := map[string]bool{}
 	var info *packet.ResourcePacksInfo
 	got := 0
 	for {
@@ -1407,6 +1418,9 @@ func (n *Network) downloadPacks(server string) (changed bool, list []byte, err e
 				if err := c.WritePacket(&packet.ResourcePackClientResponse{Response: packet.PackResponseSendPacks, PacksToDownload: ids}); err != nil {
 					return changed, list, err
 				}
+				for _, id := range ids {
+					asked[id] = true
+				}
 				got = len(ids)
 			case packet.IDResourcePackStack:
 				return changed, list, nil // the server had nothing to send
@@ -1416,6 +1430,12 @@ func (n *Network) downloadPacks(server string) (changed bool, list []byte, err e
 					return changed, list, err
 				}
 				key := packKeyOf(pk.UUID, info)
+				if !asked[key] || !packKeyRe.MatchString(key) { // the key names the pack's file
+					return changed, list, fmt.Errorf("pack %q was not asked for or has no valid id", key)
+				}
+				if pk.Size > maxPackSize || uint64(pk.ChunkCount) > pk.Size/1024+1 {
+					return changed, list, fmt.Errorf("pack %s: %d bytes in %d chunks is not a size a pack can have", key, pk.Size, pk.ChunkCount)
+				}
 				n.mu.Lock()
 				have := n.packs[key]
 				n.mu.Unlock()
@@ -1442,8 +1462,8 @@ func (n *Network) downloadPacks(server string) (changed bool, list []byte, err e
 				if d.have[pk.ChunkIndex] {
 					continue
 				}
-				if end := pk.DataOffset + uint64(len(pk.Data)); end > uint64(len(d.data)) {
-					return changed, list, fmt.Errorf("pack %s: chunk %d ends at %d, past the pack's %d bytes", pk.UUID, pk.ChunkIndex, end, len(d.data))
+				if total := uint64(len(d.data)); pk.DataOffset > total || uint64(len(pk.Data)) > total-pk.DataOffset {
+					return changed, list, fmt.Errorf("pack %s: chunk %d (%d bytes at %d) goes past the pack's %d bytes", pk.UUID, pk.ChunkIndex, len(pk.Data), pk.DataOffset, total)
 				}
 				copy(d.data[pk.DataOffset:], pk.Data)
 				d.have[pk.ChunkIndex] = true
@@ -1467,7 +1487,7 @@ func (n *Network) downloadPacks(server string) (changed bool, list []byte, err e
 					continue
 				}
 				_ = os.MkdirAll(filepath.Join(n.Dir, "packs"), 0o755)
-				if err := os.WriteFile(filepath.Join(n.Dir, "packs", key+".zip"), d.data, 0o644); err != nil {
+				if err := atomicfile.WriteFile(filepath.Join(n.Dir, "packs", key+".zip"), d.data, 0o644); err != nil {
 					return changed, list, err
 				}
 				n.mu.Lock()
@@ -1491,6 +1511,12 @@ func (n *Network) downloadPacks(server string) (changed bool, list []byte, err e
 		}
 	}
 }
+
+// maxPackSize is the largest resource pack taken from a server.
+const maxPackSize = 512 << 20
+
+// packKeyRe is a pack key that is safe as a file name: uuid_version.
+var packKeyRe = regexp.MustCompile(`^[0-9a-fA-F-]{36}_[0-9A-Za-z]+([.+-][0-9A-Za-z]+)*$`)
 
 // packKeyOf is the uuid_version key of a pack the server names by id ("uuid_version", or the uuid
 // alone, then with the version info lists it at).

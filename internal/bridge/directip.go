@@ -132,6 +132,9 @@ func StartDirectIP(ctx context.Context, cfg DirectIPConfig) error {
 		Addr:              cfg.ListenAddress,
 		Handler:           withExtra(signaling, cfg.Extra),
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       time.Minute,
+		MaxHeaderBytes:    16 << 10,
 	}
 
 	// Bind before returning so a port conflict is a startup error rather than a silent

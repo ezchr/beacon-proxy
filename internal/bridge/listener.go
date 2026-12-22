@@ -3,6 +3,7 @@ package bridge
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"math/rand/v2"
 	"strconv"
@@ -41,6 +42,8 @@ type Listener struct {
 	// backend so the client negotiates with it directly - so there is no nethernet.Listener to
 	// build and no connection to accept. See norelay.go.
 	brokers []*signalBroker
+	// signalings are the dialed signaling connections, closed with the Listener.
+	signalings []io.Closer
 }
 
 // Listen starts both signaling transports. It returns the listener, the uint64 network ID for
@@ -94,6 +97,9 @@ func Listen(ctx context.Context, authSession *session.Session, netherNetID uint6
 	// ICE credentials and connection timeouts above belong to peer connections this process
 	// builds, and it builds none.
 	attach := func(name string, sig nethernet.Signaling, dst **nethernet.Listener) error {
+		if c, ok := sig.(io.Closer); ok {
+			l.signalings = append(l.signalings, c)
+		}
 		if noRelay {
 			broker, err := newSignalBroker(name, sig, cfg, log)
 			if err != nil {
@@ -162,9 +168,23 @@ func Listen(ctx context.Context, authSession *session.Session, netherNetID uint6
 	}
 
 	if l.wsListener == nil && l.msgListener == nil && len(l.brokers) == 0 {
+		l.Close()
 		return nil, 0, "", fmt.Errorf("no nethernet signaling transport could be started")
 	}
 	return l, netherNetID, pmsgID, nil
+}
+
+// Close ends the signaling and the listeners. Players already connected keep their own transports.
+func (l *Listener) Close() {
+	if l.wsListener != nil {
+		_ = l.wsListener.Close()
+	}
+	if l.msgListener != nil {
+		_ = l.msgListener.Close()
+	}
+	for _, sig := range l.signalings {
+		_ = sig.Close()
+	}
 }
 
 // Serve accepts connections from every active transport until ctx is cancelled. ctx governs

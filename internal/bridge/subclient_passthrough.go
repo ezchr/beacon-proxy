@@ -203,7 +203,7 @@ func (s *switchSession) admitPassthroughGuest(sub byte, raw []byte) (login.Ident
 		var pk packet.SubClientLogin
 		if decodeInto(&pk, payload) == nil && s.client != nil {
 			if id, _, auth, err := s.client.ParseLoginRequest(pk.ConnectionRequest); err == nil {
-				gid, _ = guestIdentity(s.id, sub, id, auth.XBOXLiveAuthenticated)
+				gid, _ = guestIdentity(s.id, sub, id, auth.XBOXLiveAuthenticated && s.client.ProvedKey(auth.PublicKey))
 			}
 		}
 	}

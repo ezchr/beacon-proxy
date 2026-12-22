@@ -103,6 +103,29 @@ func firstMatch(nets []*net.IPNet, ip net.IP) *net.IPNet {
 	return nil
 }
 
+// trustedRelay reports whether ip can be a TURN server whose "related" address is to be believed: the
+// relays of Xbox and other services are in datacenters (the datacenter lists), players' homes are not.
+// Without lists there is nothing to tell them apart by, and every relay is believed.
+func trustedRelay(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	dc.mu.Lock()
+	defer dc.mu.Unlock()
+	dc.refresh()
+	return len(dc.block) == 0 || firstMatch(dc.allow, ip) != nil || firstMatch(dc.block, ip) != nil
+}
+
+// publicIP parses s as an address that is on the internet: not loopback, private, link-local or
+// unspecified. A candidate's private address is the player's LAN, which tells nothing.
+func publicIP(s string) net.IP {
+	ip := net.ParseIP(strings.Trim(s, "[]"))
+	if ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
+		return nil
+	}
+	return ip
+}
+
 // remoteIP reads the address a NetherNet connection came from (the last "ip:port" in its
 // description, as toolExempt does) and the ICE candidate type (host, srflx, prflx, relay).
 func remoteIP(addr net.Addr) (net.IP, string) {

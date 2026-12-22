@@ -3,7 +3,9 @@ package bridge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -15,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ezchr/beacon-proxy/internal/atomicfile"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
@@ -94,8 +97,16 @@ type modStore struct {
 
 func newModStore(path string) *modStore {
 	m := &modStore{path: path}
-	if data, err := os.ReadFile(path); err == nil {
-		_ = json.Unmarshal(data, m)
+	data, err := os.ReadFile(path)
+	if err == nil {
+		if err = json.Unmarshal(data, m); err != nil {
+			// Saving over it would lose every ban: keep it under another name.
+			bad := path + ".damaged-" + time.Now().UTC().Format("20060102T150405")
+			slog.Error("moderation: the saved bans and mutes can't be read, starting without them", "file", path, "keptAs", bad, "err", err, "renameErr", os.Rename(path, bad))
+			*m = modStore{path: path}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		slog.Error("moderation: the saved bans and mutes can't be opened, starting without them", "file", path, "err", err)
 	}
 	if m.Bans == nil {
 		m.Bans = map[string]modEntry{}
@@ -124,11 +135,7 @@ func (m *modStore) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	tmp := m.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, m.path)
+	return atomicfile.WriteFile(m.path, data, 0o600)
 }
 
 // active returns the entry at key, dropping it if it is over.

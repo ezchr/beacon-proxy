@@ -67,6 +67,7 @@ func (d Dialer) DialContext(ctx context.Context, tok *service.Token) (*Conn, err
 		d:       d,
 		signals: make(chan *nethernet.Signal),
 		ready:   make(chan struct{}),
+		closed:  make(chan struct{}),
 	}
 	var cancel context.CancelCauseFunc
 	conn.ctx, cancel = context.WithCancelCause(context.Background())
@@ -76,7 +77,11 @@ func (d Dialer) DialContext(ctx context.Context, tok *service.Token) (*Conn, err
 
 	select {
 	case <-ctx.Done():
+		_ = conn.Close()
 		return nil, ctx.Err()
+	case <-conn.ctx.Done(): // closed before the credentials came
+		_ = conn.Close()
+		return nil, context.Cause(conn.ctx)
 	case <-conn.ready:
 		return conn, nil
 	}

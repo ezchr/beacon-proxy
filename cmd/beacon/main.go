@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ezchr/beacon-proxy/internal/atomicfile"
 	"io"
 	"log/slog"
 	"net/http"
@@ -425,6 +426,7 @@ func runSession(ctx context.Context, authSession *session.Session, rta *xbl.RTA,
 	if err != nil {
 		return sessionID, netherNetID, fmt.Errorf("start nethernet listener: %w", err)
 	}
+	defer ln.Close() // also when the session below never starts
 	log.Info("nethernet listeners ready", "netherNetID", netherNetID, "pmsgID", pmsgID)
 
 	// Player count shown on the Friends tab: fake_player_count, drifting inside
@@ -898,7 +900,9 @@ func (c *cachingTokenSource) Token() (*oauth2.Token, error) {
 		return nil, err
 	}
 	if b, err := json.Marshal(tok); err == nil {
-		_ = os.WriteFile(c.path, b, 0600)
+		if err := atomicfile.WriteFile(c.path, b, 0600); err != nil {
+			slog.Error("the refreshed sign-in could not be saved", "file", c.path, "err", err)
+		}
 	}
 	return tok, nil
 }
