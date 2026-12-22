@@ -133,9 +133,9 @@ type FileConfig struct {
 
 	// NetherNetEncryption, NetherNetUDPPort and NetherNetIPv6 are nethernet-encryption,
 	// nethernet-udp-port and nethernet-ipv6 under [advanced] (see bridge.Config); beacon.toml only.
-	// A nil NetherNetUDPPort is bridge.DefaultNetherNetUDPPort.
+	// Left out, players get a random port each (0) and IPv6 is offered.
 	NetherNetEncryption bool `json:"-"`
-	NetherNetUDPPort    *int `json:"-"`
+	NetherNetUDPPort    int  `json:"-"`
 	NetherNetIPv6       bool `json:"-"`
 
 	// RelayDirectIP does NOT by itself decide whether a direct-IP join can reach this machine -

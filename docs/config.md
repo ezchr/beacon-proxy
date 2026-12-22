@@ -111,8 +111,8 @@ Another world on another Xbox account. `beacon accounts add <name>` signs it in 
 | `network-dir` | path | `"network"` | cache of your servers' content and packs |
 | `acme-http-address` | `"host:port"` | `":80"` | where Let's Encrypt checks your domain |
 | `disable-client-encryption` | `true` \| `false` | `false` | skip the encryption handshake with players. Only if a client version can't log in |
-| `nethernet-udp-port` | port | `19200` | the one UDP port all NetherNet players (Friends tab, direct IP) connect on; open it in the firewall. `0`: a random port per player |
-| `nethernet-ipv6` | `true` \| `false` | `false` | also offer IPv6 addresses to NetherNet players |
+| `nethernet-udp-port` | port | `0` | `0`: a random UDP port per NetherNet player (Friends tab, direct IP). A port, such as `19200`: they all connect on that one, so it is the only one to open in the firewall |
+| `nethernet-ipv6` | `true` \| `false` | `true` | false: offer NetherNet players IPv4 addresses only |
 | `nethernet-encryption` | `true` \| `false` | `false` | run the Minecraft encryption handshake on NetherNet too. Off, it is skipped (DTLS already encrypts) and the login must carry the key the connection proved |
 | `library-logins` | `"refuse"` \| `"log"` \| `"off"` | `"refuse"` | logins whose client data is a library's default rather than the game's: gophertunnel's (no device model, its blank skin) are refused, PrismarineJS's and Cinnabar's are logged as that client. Connections from Beacon's own machine are never refused |
 | `world-join-nonce` | `true` \| `false` | `true` | a player joining a world from the Friends tab or an invite must have joined the world's Xbox session, as a Minecraft host requires: logins that connect with a world's connection ID read elsewhere (bots with accounts nobody added) are refused. Direct-IP joins aren't affected |

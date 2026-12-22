@@ -8,10 +8,6 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
-// DefaultNetherNetUDPPort is the one UDP port every NetherNet player connection uses unless
-// beacon.toml says otherwise. Hive does the same with 19200 on each of its game servers.
-const DefaultNetherNetUDPPort = 19200
-
 // sharedMuxes holds one ICE UDP mux per port for the life of the process. The Friends-tab
 // listener is rebuilt on every session cycle while its players stay connected, and the direct-ip
 // door runs beside it: they all share the socket instead of each trying to bind the port again.

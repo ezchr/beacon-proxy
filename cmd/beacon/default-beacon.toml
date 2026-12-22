@@ -166,6 +166,6 @@ fake-player-drift = {{with .FakePlayerDrift}}{ min = {{.Min}}, max = {{.Max}}, m
 {{if .DisableClientEncryption}}disable-client-encryption = true{{else}}# disable-client-encryption = false   # only if a client version can't log in{{end}}
 # world-join-nonce = true          # Friends-tab and invite joins must have joined the world's session, as in Minecraft
 # library-logins = "refuse"        # "refuse" | "log" | "off": logins with a client library's default data (bots)
-# nethernet-udp-port = 19200       # NetherNet players all use this one UDP port (0: random per player); open it
-# nethernet-ipv6 = false            # also offer IPv6 to NetherNet players
+# nethernet-udp-port = 0           # 0: a random UDP port per NetherNet player; a port (19200): all on that one, open it in the firewall
+# nethernet-ipv6 = true             # false: offer NetherNet players IPv4 only
 # nethernet-encryption = false      # Minecraft encryption on NetherNet too (off: skipped like Hive; DTLS encrypts)

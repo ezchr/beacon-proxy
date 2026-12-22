@@ -766,15 +766,6 @@ func runSession(ctx context.Context, authSession *session.Session, rta *xbl.RTA,
 	return sessionID, netherNetID, err
 }
 
-// netherNetUDPPort is the UDP port NetherNet players connect on: nethernet-udp-port, or
-// bridge.DefaultNetherNetUDPPort when beacon.toml leaves it out.
-func netherNetUDPPort(cfg FileConfig) int {
-	if cfg.NetherNetUDPPort != nil {
-		return *cfg.NetherNetUDPPort
-	}
-	return bridge.DefaultNetherNetUDPPort
-}
-
 // relayConfig builds the bridge configuration shared by both front doors. Both the Friends-tab
 // listener and the direct-IP listener are served with the value this returns, deliberately: any
 // difference between them would be a difference in how a player's identity reaches the backend,
@@ -787,7 +778,7 @@ func relayConfig(cfg FileConfig, authSession *session.Session, allowXUID func(st
 		NetherNetBackendAddress: cfg.NetherNetBackendAddress,
 		DisableClientEncryption: cfg.DisableClientEncryption,
 		NetherNetEncryption:     cfg.NetherNetEncryption,
-		NetherNetUDPPort:        netherNetUDPPort(cfg),
+		NetherNetUDPPort:        cfg.NetherNetUDPPort,
 		NetherNetIPv6:           cfg.NetherNetIPv6,
 		ForwardingSecret:        cfg.ForwardingSecret,
 		ForwardingServer:        cfg.DefaultServer,
