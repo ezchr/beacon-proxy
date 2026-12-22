@@ -46,8 +46,6 @@ type Network struct {
 	// onJoinGen instead (lower-case name -> *atomic.Uint64): only its own players have them.
 	packGen   atomic.Uint64
 	onJoinGen sync.Map
-	// packMem is which on-join servers' packs each player's client took (packmemory.go).
-	packMem packMemory
 	// contentGen counts the changes to what the union is built from (servers' content, packs).
 	// With the live config it keys unions, the unions every join shares by variant (the on-join
 	// server whose packs it holds, lower case; "" for none). n.mu guards both.

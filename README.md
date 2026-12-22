@@ -172,10 +172,9 @@ Players joining the network do not download them. A player who moves to that ser
 on the server once they are back. Players joining straight to it (its address as a forced
 host, or it first in `try`) get its packs at once.
 
-Beacon remembers, by XUID, which of these servers' packs each player has downloaded (in
-`network/onjoin-packs.json`). Their later joins include those packs again; the client has them
-cached, so nothing downloads, and going to those servers needs no rejoin. When a server changes its
-packs, its players rejoin once more the next time they go there, to download the new ones.
+This happens every time a player goes there from another server, also when they have downloaded the
+packs before: only at a join does the client say which packs it is missing, so a player who deleted
+them gets them again. A client that still has them downloads nothing.
 
 ### Keeping players' own packs
 
