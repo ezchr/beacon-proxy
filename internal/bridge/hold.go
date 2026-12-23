@@ -578,6 +578,9 @@ func (s *switchSession) reattach(h *holdState) holdResult {
 	})
 	s.setBackendPing(l)
 	go s.readBackend(l, false)
+	// The client sees no loading screen here, so Beacon reports one: BDS ignores all movement of a
+	// player it never heard this from, and then undoes everything they do away from their spawn.
+	_ = l.c.WritePacket(&packet.ServerBoundLoadingScreen{Type: packet.LoadingScreenTypeStart})
 	_ = l.c.WritePacket(&packet.RequestChunkRadius{ChunkRadius: s.chunkRadius, MaxChunkRadius: s.maxRadius})
 	t.releaseAtSpawn(s)
 	if s.host == nil {

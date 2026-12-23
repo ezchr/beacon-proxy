@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 
@@ -12,8 +13,10 @@ import (
 // What a vanilla server sends every player, operator or not, and a player who is not an admin of
 // the relay has no use for: the command and last output of every command block in the chunks
 // around them, and the commands behind the buttons of every NPC they can see. A world-saving
-// proxy reads both straight off the wire. The relay blanks them for everyone but its admins; the
-// blocks and the NPCs work the same, as the server runs its own copy.
+// proxy reads both straight off the wire. The relay blanks them for everyone but its admins and the
+// operators of the server itself, who edit them: the client sends back the text it was shown, so a
+// blanked command is lost when an operator closes the block. For the others the blocks and the NPCs
+// work the same, as the server runs its own copy.
 
 // commandBlockID is the id of a command block's block entity, whatever kind of command block.
 var commandBlockID = []byte("CommandBlock")
@@ -225,9 +228,18 @@ func scrubNPCActions(actions string) (string, bool) {
 // blanked, so a test can compare what an admin and a player are sent.
 var opFilterDebug = env("OPFILTER_DEBUG") != ""
 
+// operatorAbilities reads from an UpdateAbilities packet whether the server made its receiver an
+// operator; ok is false if the packet is about another player.
+func operatorAbilities(payload []byte, start *packet.StartGame) (op, ok bool) {
+	if len(payload) < 10 || start == nil || int64(binary.LittleEndian.Uint64(payload)) != start.EntityUniqueID {
+		return false, false
+	}
+	return payload[8] == 2 || payload[9] >= protocol.CommandPermissionLevelGameDirectors, true
+}
+
 // noteScrubbed counts a packet that had something to blank and logs the first few of each kind.
 // Called from the one goroutine that forwards a link's packets.
-func (s *switchSession) noteScrubbed(raw []byte) {
+func (s *switchSession) noteScrubbed(raw []byte, blanked bool) {
 	id, _, err := splitPacket(raw)
 	if err != nil {
 		return
@@ -252,6 +264,6 @@ func (s *switchSession) noteScrubbed(raw []byte) {
 	}
 	s.scrubbed[name]++
 	if n := s.scrubbed[name]; n == 1 || n == 10 || n == 100 || n == 1000 {
-		s.log.Info("opfilter: operator-only data in packets", "blanked", s.scrub, "packet", name, "count", n, "totals", fmt.Sprint(s.scrubbed))
+		s.log.Info("opfilter: operator-only data in packets", "blanked", blanked, "packet", name, "count", n, "totals", fmt.Sprint(s.scrubbed))
 	}
 }

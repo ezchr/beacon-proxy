@@ -689,7 +689,7 @@ func (t *transfer) onPlayStatus(s *switchSession) {
 	// Tell the server now, not once the client is out of its loading screen (as WaterdogPE does):
 	// Dragonfly only puts the player in the world and sends chunks after this, and the client only
 	// leaves the loading screen once it has chunks. Waiting deadlocked until Dragonfly gave up.
-	if t.screenless() {
+	if t.screenless() || t.reattach {
 		_ = t.l.c.WritePacket(&packet.ServerBoundLoadingScreen{Type: packet.LoadingScreenTypeEnd})
 	}
 	_ = t.l.c.WritePacket(&packet.SetLocalPlayerAsInitialised{EntityRuntimeID: t.l.startGame.EntityRuntimeID})

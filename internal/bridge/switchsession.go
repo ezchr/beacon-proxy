@@ -184,6 +184,9 @@ type link struct {
 	itemReg   *packet.ItemRegistry
 	started   chan struct{} // closed once StartGame arrived
 	spawned   bool
+	// op: the server says the player is an operator on it, so they get its command blocks and NPCs
+	// as they are (opfilter.go). Only the goroutine that reads the link touches it.
+	op        bool
 	rw        *rewriter
 	closed    chan struct{}
 	closeOnce sync.Once
@@ -920,6 +923,10 @@ func (s *switchSession) readBackend(l *link, first bool) {
 				}
 			case packet.IDRespawn:
 				s.observeRespawn(l, payload)
+			case packet.IDUpdateAbilities:
+				if op, ok := operatorAbilities(payload, l.startGame); ok {
+					l.op = op
+				}
 			case packet.IDAvailableCommands:
 				raw = s.injectCommands(raw, payload)
 			}
@@ -953,16 +960,16 @@ func (s *switchSession) forward(l *link, pks [][]byte) bool {
 
 // forwardHeld is forward with forwardMu held.
 func (s *switchSession) forwardHeld(l *link, pks [][]byte) bool {
-	if s.scrub || opFilterDebug {
+	if scrub := s.scrub && !l.op; scrub || opFilterDebug {
 		for i, raw := range pks {
 			out := scrubForPlayer(raw)
 			if len(out) == 0 || len(raw) == 0 || &out[0] == &raw[0] {
 				continue
 			}
-			if s.scrub {
+			if scrub {
 				pks[i] = withSub(raw, out)
 			}
-			s.noteScrubbed(raw)
+			s.noteScrubbed(raw, scrub)
 		}
 	}
 	s.mu.Lock()

@@ -172,3 +172,26 @@ func TestScrubNPCActions(t *testing.T) {
 		t.Error("an entity without actions changed")
 	}
 }
+
+func TestOperatorAbilities(t *testing.T) {
+	start := &packet.StartGame{EntityUniqueID: 7}
+	for _, c := range []struct {
+		id           int64
+		player, cmd  byte
+		wantOp, want bool
+	}{
+		{7, 1, 0, false, true},
+		{7, 2, 0, true, true},
+		{7, 3, 1, true, true},
+		{8, 2, 1, false, false},
+	} {
+		raw := encodePacket(&packet.UpdateAbilities{AbilityData: protocol.AbilityData{EntityUniqueID: c.id, PlayerPermissions: c.player, CommandPermissions: c.cmd}})
+		_, payload, err := splitPacket(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if op, ok := operatorAbilities(payload, start); op != c.wantOp || ok != c.want {
+			t.Errorf("%+v: op %v, ok %v", c, op, ok)
+		}
+	}
+}
