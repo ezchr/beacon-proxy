@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -181,9 +182,9 @@ type link struct {
 	pre [][]byte
 	// itemReg is the server's item list when it came before StartGame (Geyser sends it there,
 	// Dragonfly after): the item renumbering is built from it once the rewriter exists.
-	itemReg   *packet.ItemRegistry
-	started   chan struct{} // closed once StartGame arrived
-	spawned   bool
+	itemReg *packet.ItemRegistry
+	started chan struct{} // closed once StartGame arrived
+	spawned bool
 	// op: the server says the player is an operator on it, so they get its command blocks and NPCs
 	// as they are (opfilter.go). Only the goroutine that reads the link touches it.
 	op        bool
@@ -641,6 +642,7 @@ func (s *switchSession) join() error {
 		if err := s.writeClient(l.pre...); err != nil {
 			return err
 		}
+		l.pre = nil
 	}
 	s.sendClient(&sg, u.items, u.actors)
 	s.log.Info("network: joined", "server", server.Name, "blocksRenumbered", bm != nil)
@@ -847,7 +849,7 @@ func (s *switchSession) readLogin(l *link) {
 					}
 				}
 			default:
-				l.pre = append(l.pre, raw)
+				l.pre = append(l.pre, bytes.Clone(raw)) // a copy: raw keeps its whole batch in memory
 			}
 		}
 	}

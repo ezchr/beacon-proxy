@@ -21,6 +21,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"weak"
 
 	"github.com/df-mc/go-nethernet"
 	"github.com/ezchr/beacon-proxy/internal/proxy"
@@ -50,7 +51,9 @@ type Network struct {
 	// With the live config it keys unions, the unions every join shares by variant (the on-join
 	// server whose packs it holds, lower case; "" for none). n.mu guards both.
 	contentGen uint64
-	unions     map[string]cachedUnion
+	// shared holds one copy of each value in the servers' block and item definitions (sharecontent.go).
+	shared map[[16]byte]any
+	unions map[string]cachedUnion
 	// seen is what record last stored or found per server packet, palettes the block palettes of
 	// servers' block lists with their maps to a union palette. n.mu guards both.
 	seen     map[string]seenContent
@@ -300,6 +303,7 @@ func (n *Network) Init() error {
 			}
 			c.set(id, b)
 		}
+		n.shareContent(c)
 		n.content[s.Name] = c
 	}
 	entries, _ := os.ReadDir(filepath.Join(n.Dir, "packs"))
@@ -520,6 +524,7 @@ func (n *Network) record(server string, id uint32, payload []byte) bool {
 		n.content[server] = c
 	}
 	c.set(id, payload)
+	n.shareContent(c)
 	n.contentGen++
 	var badTraits map[string]int
 	if id == packet.IDStartGame && c.StartGame != nil {
@@ -685,7 +690,7 @@ func (n *Network) setSeen(key string, c seenContent) {
 // paletteKey names a server's block list and the union palette its map goes to.
 type paletteKey struct {
 	blocks uint64
-	union  *blockPalette
+	union  weak.Pointer[blockPalette] // weak: a union no player has any more goes, and its entries with it
 	hashed bool
 }
 
@@ -697,7 +702,7 @@ type serverPalette struct {
 // serverPalette returns the palette of a server's StartGame block list and its map to the union
 // palette, built once for every player with the same blocks and union (both are only read).
 func (n *Network) serverPalette(blocks []protocol.BlockEntry, union *blockPalette, hashed bool) (*blockPalette, *blockMap, error) {
-	key := paletteKey{blocksKey(blocks), union, hashed}
+	key := paletteKey{blocksKey(blocks), weak.Make(union), hashed}
 	n.mu.Lock()
 	if p, ok := n.palettes[key]; ok {
 		n.mu.Unlock()
@@ -720,6 +725,11 @@ func (n *Network) serverPalette(blocks []protocol.BlockEntry, union *blockPalett
 		if b.err == nil {
 			if n.palettes == nil || len(n.palettes) >= 32 {
 				n.palettes = map[paletteKey]serverPalette{}
+			}
+			for k := range n.palettes {
+				if k.union.Value() == nil {
+					delete(n.palettes, k)
+				}
 			}
 			n.palettes[key] = serverPalette{b.bp, b.bm}
 		}
@@ -758,16 +768,61 @@ func buildServerPalette(blocks []protocol.BlockEntry, union *blockPalette, hashe
 	if hashed || !bp.sameAs(union) {
 		bm = newBlockMap(bp, union)
 	}
-	return bp, bm, nil
+	// Only its custom blocks' names are asked for from here on: the states and their index are
+	// several MB for each server and union.
+	return &blockPalette{custom: bp.custom, vanilla: bp.vanilla}, bm, nil
 }
 
 // blocksKey hashes a block list, names and properties (fmt prints maps sorted).
 func blocksKey(blocks []protocol.BlockEntry) uint64 {
 	h := fnv.New64a()
+	var buf []byte
 	for _, b := range blocks {
-		fmt.Fprintf(h, "%s\x00%v\x00", b.Name, b.Properties)
+		buf = append(buf[:0], b.Name...)
+		buf = append(buf, 0)
+		buf = appendKeyValue(buf, b.Properties)
+		buf = append(buf, 0)
+		_, _ = h.Write(buf)
 	}
 	return h.Sum64()
+}
+
+// appendKeyValue appends v, a block property value as NBT decodes it, in a form that tells
+// different values apart: map keys sorted, every value tagged with its type. It replaces
+// fmt's %v, which cost a large share of Beacon's CPU on every join.
+func appendKeyValue(buf []byte, v any) []byte {
+	switch v := v.(type) {
+	case map[string]any:
+		keys := make([]string, 0, len(v))
+		for k := range v {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		buf = append(buf, '{')
+		for _, k := range keys {
+			buf = append(buf, k...)
+			buf = append(buf, ':')
+			buf = appendKeyValue(buf, v[k])
+			buf = append(buf, ',')
+		}
+		return append(buf, '}')
+	case string:
+		buf = append(buf, 's')
+		buf = append(buf, v...)
+		return append(buf, 0)
+	case int32:
+		return strconv.AppendInt(append(buf, 'i'), int64(v), 10)
+	case uint8:
+		return strconv.AppendInt(append(buf, 'b'), int64(v), 10)
+	case int16:
+		return strconv.AppendInt(append(buf, 'h'), int64(v), 10)
+	case int64:
+		return strconv.AppendInt(append(buf, 'l'), v, 10)
+	case bool:
+		return strconv.AppendBool(append(buf, 'z'), v)
+	default:
+		return fmt.Appendf(append(buf, '?'), "%T:%v", v, v)
+	}
 }
 
 // unionKey is what a built union depends on.

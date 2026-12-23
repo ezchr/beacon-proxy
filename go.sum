@@ -16,6 +16,8 @@ github.com/df-mc/go-xsapi/v2 v2.0.3 h1:fQLw4k15OinFhagWjbSj0BwQXeDUmY8a1J8yquEod
 github.com/df-mc/go-xsapi/v2 v2.0.3/go.mod h1:Gi/zQG2DFMJOMt4DIjuBuINTnU4YnZINe+RyFyza8oo=
 github.com/df-mc/jsonc v1.0.5 h1:O7oh07kbS5AYY+l2Fji6l4h0iHcdjKbxCtK5VlZlLMU=
 github.com/df-mc/jsonc v1.0.5/go.mod h1:+Q++JuCE9IKiP8v7sWImdf/RjQX0nfXyfX6PdfTTmc4=
+github.com/ezchr/go-nethernet v1.0.30 h1:vOl3pW3GiEKD0//uG+bt/T3HtQV1CK3XhYnTrZarJhM=
+github.com/ezchr/go-nethernet v1.0.30/go.mod h1:mAr8SKYJE76IwMZjqgtAQuMJbkzR0W+DS8MIV6CekZg=
 github.com/ezchr/gophertunnel v1.63.1-0.20261210020142-2c5a5c97451b h1:6zjuDQXAuqJCrSP1HOlyduyqWcdhMdNGkHGfegLEN4g=
 github.com/ezchr/gophertunnel v1.63.1-0.20261210020142-2c5a5c97451b/go.mod h1:PgzEatazUIOj25T5SlIh1P8yMb1+Y7JsodstKLJJdNw=
 github.com/fortytw2/leaktest v1.3.0 h1:u8491cBMTQ8ft8aeV+adlcytMZylmA5nnwwkRZjI8vw=
@@ -90,5 +92,3 @@ golang.org/x/text v0.43.0 h1:1QivrlhwAsnMOcqgOdl9my7s9OyZl8O5/UGUTJVXoWc=
 golang.org/x/text v0.43.0/go.mod h1:hbSIYA/amXcRXTFSZqh8tWHEoqRvvbKPJ2uz/KU+a+s=
 golang.org/x/time v0.16.0 h1:vMb6ptszcQMkcwiRTAuNNU50gom6++Q/6gY2hDM6VDE=
 golang.org/x/time v0.16.0/go.mod h1:rVKOqvZeKvrDKTQiAHJ7wmwP0RzleSphoEA9RcdLA0s=
-github.com/ezchr/go-nethernet v1.0.29 h1:L25Hm4MXLSNDB3T9xNGwYwpJm+l5rK+x1EVf8dP83DM=
-github.com/ezchr/go-nethernet v1.0.29/go.mod h1:mAr8SKYJE76IwMZjqgtAQuMJbkzR0W+DS8MIV6CekZg=
