@@ -17,7 +17,6 @@ import (
 	"github.com/ezchr/beacon-proxy/internal/messaging"
 	"github.com/ezchr/beacon-proxy/internal/session"
 	"github.com/google/uuid"
-	"github.com/pion/webrtc/v4"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"golang.org/x/oauth2"
@@ -153,7 +152,7 @@ func scrapeExperience(ctx context.Context, j experienceJoin, authSession *sessio
 
 	dialCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
-	settings := webrtc.SettingEngine{}
+	settings := nethernet.NewSettingEngine()
 	dialer := minecraft.Dialer{
 		TokenSource:          tokSrc,
 		ErrorLog:             log,

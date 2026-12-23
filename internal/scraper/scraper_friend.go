@@ -17,7 +17,6 @@ import (
 
 	"github.com/df-mc/go-nethernet"
 	"github.com/google/uuid"
-	"github.com/pion/webrtc/v4"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
 	"github.com/sandertv/gophertunnel/minecraft/service"
@@ -170,7 +169,7 @@ func scrapeWorld(ctx context.Context, tokSrc oauth2.TokenSource, authSession *se
 	// That mismatch was previously only fixed on the listening side; this dial is a new code path
 	// offering into a real Bedrock/BDS-hosted session (not the earlier Dragonfly throwaway tests,
 	// which apparently tolerated default pion settings), so it needs the same treatment.
-	settings := webrtc.SettingEngine{}
+	settings := nethernet.NewSettingEngine()
 	// local ICE credentials: fresh per connection in libwebrtc format (go-nethernet SettingEngine)
 
 	dialCtx, cancel := context.WithTimeout(ctx, 60*time.Second)

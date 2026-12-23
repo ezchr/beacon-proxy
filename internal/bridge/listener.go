@@ -14,7 +14,6 @@ import (
 	"github.com/ezchr/beacon-proxy/internal/messaging"
 	"github.com/ezchr/beacon-proxy/internal/session"
 	"github.com/ezchr/beacon-proxy/internal/signaling"
-	"github.com/pion/webrtc/v4"
 )
 
 // Listener wraps one or both NetherNet signaling transports.
@@ -85,7 +84,7 @@ func Listen(ctx context.Context, authSession *session.Session, netherNetID uint6
 	// pion defaults to 16 characters, which is legal per RFC 5245 but may exceed
 	// what the Bedrock client's STUN parser accepts, causing it to silently drop
 	// our connectivity checks instead of reporting an error.
-	settings := webrtc.SettingEngine{}
+	settings := nethernet.NewSettingEngine()
 	// local ICE credentials: fresh per connection in libwebrtc format (go-nethernet SettingEngine)
 	// netherNetSettings adds the shared UDP port and IPv4-only candidates.
 	if err := netherNetSettings(&settings, cfg); err != nil {

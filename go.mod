@@ -10,7 +10,7 @@ require (
 	github.com/df-mc/go-playfab v1.0.0
 	github.com/df-mc/go-xsapi v1.0.1
 	github.com/go-gl/mathgl v1.2.0
-	github.com/go-jose/go-jose/v4 v4.1.4
+	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/google/uuid v1.6.0
 	github.com/pion/webrtc/v4 v4.2.26
 	github.com/sandertv/go-raknet v1.15.2
@@ -52,6 +52,6 @@ require (
 	golang.org/x/time v0.16.0 // indirect
 )
 
-replace github.com/sandertv/gophertunnel => github.com/ezchr/gophertunnel v1.63.1-0.20261210020142-2c5a5c97451b
+replace github.com/sandertv/gophertunnel => github.com/ezchr/gophertunnel v1.63.1-0.20261223210347-e969598d7a1a
 
-replace github.com/df-mc/go-nethernet => github.com/ezchr/go-nethernet v1.0.30
+replace github.com/df-mc/go-nethernet => github.com/ezchr/go-nethernet v1.0.31

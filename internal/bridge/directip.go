@@ -15,7 +15,6 @@ import (
 
 	"github.com/df-mc/go-nethernet"
 	"github.com/ezchr/beacon-proxy/internal/proxy"
-	"github.com/pion/webrtc/v4"
 	"github.com/sandertv/go-raknet"
 )
 
@@ -95,7 +94,7 @@ func StartDirectIP(ctx context.Context, cfg DirectIPConfig) error {
 	connCtx := func(parent context.Context, _ *nethernet.Conn) (context.Context, context.CancelFunc) {
 		return context.WithTimeout(parent, 30*time.Second)
 	}
-	settings := webrtc.SettingEngine{}
+	settings := nethernet.NewSettingEngine()
 	// local ICE credentials: fresh per connection in libwebrtc format (go-nethernet SettingEngine)
 	// netherNetSettings adds the shared UDP port and IPv4-only candidates.
 	if err := netherNetSettings(&settings, cfg.Relay); err != nil {

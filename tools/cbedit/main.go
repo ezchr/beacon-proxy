@@ -82,7 +82,7 @@ func main() {
 	if err != nil {
 		fail("token", err)
 	}
-	settings := webrtc.SettingEngine{}
+	settings := nethernet.NewSettingEngine()
 	settings.SetICECredentials(randomString(4), randomString(24)) // Bedrock-style ICE credentials
 	network := minecraft.NetherNet{
 		Signaling: bridge.NewHTTPSignaling(log),
