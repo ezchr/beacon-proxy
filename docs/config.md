@@ -17,6 +17,7 @@ the default applies.
 | `motd` | text | `"Beacon"` | name on the server list and the Friends tab |
 | `max-players` | number | `0` | most players online at once; more are told it's full. Admins always get in. `0`: no cap |
 | `show-max-players` | number | `20` | the max shown on the server list and the Friends tab; limits nobody |
+| `trust-skins` | `true` \| `false` | `true` | show every player's custom skin to players who have "Only Allow Trusted Skins" on in Minecraft; BDS marks imported skins as not trusted, so they see a default skin instead |
 | `ping-passthrough` | `"off"` \| `"motd"` \| `"players"` \| `"all"` | `"off"` | what the server list copies from your first server |
 
 ## [servers]

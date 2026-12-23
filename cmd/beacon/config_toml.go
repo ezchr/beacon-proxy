@@ -42,6 +42,8 @@ type tomlConfig struct {
 	ConfigVersion        string              `toml:"config-version"`
 	Mode                 string              `toml:"mode"`
 	Bind                 string              `toml:"bind"`
+	// TrustSkins shows everyone's custom skin to players who only allow trusted skins (on unless false).
+	TrustSkins           *bool               `toml:"trust-skins"`
 	PingPassthrough      string              `toml:"ping-passthrough"`
 	ForcedHosts          map[string][]string `toml:"forced-hosts"`
 	Domain               string              `toml:"domain"`
@@ -150,6 +152,7 @@ func loadBeaconConfig() (FileConfig, error) {
 
 // fileConfig translates beacon.toml into the FileConfig the program runs on.
 func (t tomlConfig) fileConfig() (FileConfig, error) {
+	bridge.TrustSkins.Store(t.TrustSkins == nil || *t.TrustSkins) // applied at start and on every reload
 	cfg := defaultConfig()
 	cfg.Protocol, cfg.Version = protocol.CurrentProtocol, protocol.CurrentVersion
 	if t.Advanced.Protocol != 0 {

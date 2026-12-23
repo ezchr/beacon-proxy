@@ -36,6 +36,7 @@ type switchSession struct {
 	conn       net.Conn
 	id         login.IdentityData
 	cd         login.ClientData
+	worn       atomic.Pointer[protocol.Skin] // the skin they changed to in game (wornskin.go), nil: cd's
 	proto      int32
 	pool       packet.Pool
 
@@ -937,6 +938,9 @@ func (s *switchSession) readBackend(l *link, first bool) {
 				s.log.Debug("network: could not rewrite a packet, dropped", "id", id, "err", err)
 				continue
 			}
+			if (id == packet.IDPlayerList || id == packet.IDPlayerSkin) && TrustSkins.Load() {
+				rw = trustSkins(rw)
+			}
 			out = append(out, rw)
 		}
 		if !s.forward(l, out) {
@@ -1167,6 +1171,8 @@ func (s *switchSession) readClient() {
 			switch id {
 			case packet.IDClientCacheStatus:
 				continue
+			case packet.IDPlayerSkin:
+				s.noteSkin(payload)
 			case packet.IDRequestChunkRadius:
 				var pk packet.RequestChunkRadius
 				if decodeInto(&pk, payload) == nil {

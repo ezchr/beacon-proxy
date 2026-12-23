@@ -26,6 +26,10 @@ max-players = 0
 # shown: it doesn't stop anyone joining (that's max-players).
 show-max-players = {{.ShowMaxPlayers}}
 
+# Show every player's custom skin to players who have "Only Allow Trusted Skins" on in Minecraft.
+# BDS marks imported skins as not trusted, so without this they see a default skin instead.
+trust-skins = true
+
 # What the server list copies from your first server: "off", "motd", "players" or "all".
 ping-passthrough = "off"
 

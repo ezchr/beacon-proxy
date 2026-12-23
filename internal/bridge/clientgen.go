@@ -33,6 +33,9 @@ func clientSideGenFor(server ServerConfig, loginServer string, joining, capable 
 // A split-screen guest plays in its host's world, so it goes by the host's first server.
 func (s *switchSession) backendClientData(server ServerConfig, joining bool) login.ClientData {
 	cd := s.cd
+	if sk := s.worn.Load(); sk != nil {
+		wearSkin(&cd, sk) // changed in game since the login
+	}
 	loginServer := s.loginServer
 	if s.host != nil {
 		loginServer, joining = s.host.loginServer, false
