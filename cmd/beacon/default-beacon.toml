@@ -41,7 +41,7 @@ ping-passthrough = "off"
 #   keep-player-packs  true: players' own global resource packs stay on, under this server's packs (the
 #                   download stays required if the server requires it); everywhere for a server whose packs
 #                   everyone gets, on the joins for it for an "on-join" server
-#   hold            "90s"
+#   hold            "90s": keep players here while the server restarts (60s if left out) | false: move them at once
 #   transport       "nethernet" | "raknet" | "tcp"
 #   allowed         ["xuid", ...]
 #   hold-message    "Restarting, hold on..."   hold-reasons ["maintenance"]

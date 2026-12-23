@@ -101,7 +101,7 @@ survival = { address = "127.0.0.1:19134", forwarding = "endstone" }
 | `encryption`, `compression` | `false` asks a `"tcp"` server not to encrypt or compress the link ([below](#tcp-for-servers-on-the-same-machine)) |
 | `protocols` | the game versions (protocol numbers) the server takes, e.g. `[2193]`; leave it out for every version Beacon serves |
 | `native` | newer versions the server speaks itself; players on the other versions it takes are translated by Beacon |
-| `hold` | how long to keep the server's players on Beacon while it restarts, e.g. `"90s"` ([below](#holding-players-while-a-server-restarts)); leave it out to move them to another server at once |
+| `hold` | how long to keep the server's players on Beacon while it restarts, `"60s"` by default ([below](#holding-players-while-a-server-restarts)); `false` moves them to another server at once |
 | `client-side-generation` | `true` lets players who join to go to this BDS server build its far chunks themselves (`client-side-chunk-generation-enabled`); left out, Beacon tells it no player can, and it sends every chunk, so players moving there from another server see its world |
 | `allowed` | the only players (XUIDs) who may join the server, e.g. `["2535400000000000"]`; others are told it is closed and do not see it in `/server`. Leave it out for everyone. |
 | `hold-message`, `hold-reasons` | the title held players see, and more kick messages that mean the server is restarting ([below](#holding-players-while-a-server-restarts)) |
@@ -125,10 +125,10 @@ encrypted.
 
 ### Holding players while a server restarts
 
-When a server goes down, Beacon normally moves its players to another server. With `hold`, they
-stay on Beacon instead, in the world they were in, frozen in place with a title saying the server
-is restarting, and are put back on the same server as soon as it is up again: no loading screen and
-no trip through another server.
+When a server goes down, its players stay on Beacon for up to 60 seconds, in the world they were
+in, frozen in place with a title saying the server is restarting. They are put back on the same
+server as soon as it is up again: no loading screen and no trip through another server. `hold`
+changes the time for a server, and `hold = false` moves its players to another server at once.
 
 ```toml
 [servers]

@@ -10,12 +10,16 @@ import (
 
 // parseHold reads a server's hold, hold-message and hold-reasons (see the bridge's hold.go):
 // hold = "90s" (or a number of seconds) keeps the server's players on Beacon while it restarts.
+// Left out, defaultHold; hold = false (or "off", 0) moves them to another server at once.
+const defaultHold = 60 * time.Second
+
 func parseHold(s *bridge.ServerConfig, v map[string]any) error {
 	switch h := v["hold"].(type) {
 	case nil:
 	case string:
 		h = strings.TrimSpace(h)
-		if h == "" || h == "0" {
+		if h == "" || h == "0" || strings.EqualFold(h, "off") {
+			s.Hold = 0
 			break
 		}
 		d, err := time.ParseDuration(h)
@@ -32,6 +36,7 @@ func parseHold(s *bridge.ServerConfig, v map[string]any) error {
 		if h {
 			return fmt.Errorf(`hold = true: give a time such as "90s" or "2m"`)
 		}
+		s.Hold = 0
 	default:
 		return fmt.Errorf(`hold: give a time such as "90s" or "2m"`)
 	}

@@ -15,6 +15,10 @@ mode = "relay"
 kits = { address = "127.0.0.1:19181", transport = "tcp", hold = "90s", hold-message = " Back soon ", hold-reasons = ["maintenance", ""] }
 pvp = { address = "127.0.0.1:19182", transport = "tcp", hold = 45 }
 lobby = "http://127.0.0.1:19133"
+tables = { address = "127.0.0.1:19183", transport = "tcp" }
+off1 = { address = "127.0.0.1:19184", transport = "tcp", hold = false }
+off2 = { address = "127.0.0.1:19185", transport = "tcp", hold = "off" }
+off3 = { address = "127.0.0.1:19186", transport = "tcp", hold = 0 }
 try = ["lobby"]
 `), 0o644)
 	cfg, err := loadBeaconConfig()
@@ -28,7 +32,8 @@ try = ["lobby"]
 			t.Fatalf("kits: message %q reasons %q", s.HoldMessage, s.HoldReasons)
 		}
 	}
-	if got["kits"] != 90*time.Second || got["pvp"] != 45*time.Second || got["lobby"] != 0 {
+	if got["kits"] != 90*time.Second || got["pvp"] != 45*time.Second || got["lobby"] != defaultHold || got["tables"] != defaultHold ||
+		got["off1"] != 0 || got["off2"] != 0 || got["off3"] != 0 {
 		t.Fatalf("holds: %v", got)
 	}
 }

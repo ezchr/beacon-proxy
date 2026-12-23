@@ -337,7 +337,7 @@ func (t tomlConfig) parseServers() ([]bridge.ServerConfig, []string, error) {
 			}
 			continue
 		}
-		s := bridge.ServerConfig{Name: name}
+		s := bridge.ServerConfig{Name: name, Hold: defaultHold}
 		switch v := v.(type) {
 		case string:
 			s.Address = v
