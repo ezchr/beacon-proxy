@@ -29,7 +29,7 @@ import (
 )
 
 // Packet logging, to find out what really goes between players and servers: the debug command of
-// the console and of the control API (docs/debugging.md). It writes to a file of its own in
+// the console and of the control API (the console command debug). It writes to a file of its own in
 // debug/, stops by itself, and costs nothing while off. A player's login is logged as what it
 // said, not as the packet, which holds their Xbox tokens.
 

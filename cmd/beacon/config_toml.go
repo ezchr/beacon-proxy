@@ -14,6 +14,7 @@ import (
 	"text/template"
 
 	"github.com/ezchr/beacon-proxy/internal/bridge"
+	"github.com/ezchr/beacon-proxy/internal/plugins"
 	"github.com/pelletier/go-toml/v2"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 )
@@ -60,6 +61,8 @@ type tomlConfig struct {
 
 	// Plugins is [plugins]: dir, and a [plugins.<name>] table per plugin (plugins.go).
 	Plugins map[string]any `toml:"plugins"`
+	// Permissions are [permissions.<group>] tables of permission nodes.
+	Permissions map[string]any `toml:"permissions"`
 
 	Broadcast struct {
 		HostName       string   `toml:"host-name"`
@@ -264,6 +267,9 @@ func (t tomlConfig) fileConfig() (FileConfig, error) {
 	if cfg.PluginsDir, cfg.Plugins, err = t.pluginsConfig(); err != nil {
 		return FileConfig{}, err
 	}
+	if cfg.Permissions, err = plugins.ParseGroups(t.Permissions); err != nil {
+		return FileConfig{}, err
+	}
 
 	mode := strings.ToLower(strings.TrimSpace(t.Mode))
 	servers, try, err := t.parseServers()
@@ -295,14 +301,14 @@ func (t tomlConfig) fileConfig() (FileConfig, error) {
 		} else if t.Domain != "" || t.TLSCert != "" {
 			cfg.Notes = append(cfg.Notes, "domain and tls-cert are only used with bind (joining by address)")
 		}
-		// Every login Beacon sends a server is signed (docs/forwarding.md).
+		// Every login Beacon sends a server is signed (the forwarding package).
 		if cfg.ForwardingSecret, err = forwardingSecret(t.ForwardingSecretFile); err != nil {
 			return FileConfig{}, err
 		}
 		for _, s := range servers {
 			if !isLoopback(s.Address) {
 				cfg.Notes = append(cfg.Notes, fmt.Sprintf("WARNING: server %s is on another machine: let only Beacon reach %s (firewall), "+
-					"since the server takes logins without its own Xbox check, and have it check Beacon's signature (docs/forwarding.md)", s.Name, s.Address))
+					"since the server takes logins without its own Xbox check, and have it check Beacon's signature (the forwarding package)", s.Name, s.Address))
 			}
 		}
 	case modeRelayless:

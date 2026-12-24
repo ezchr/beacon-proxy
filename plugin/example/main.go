@@ -1,4 +1,4 @@
-// Command example is a small Beacon plugin: /hub and /servers, a welcome, a first server for each
+// Command example is a small Beacon plugin: /lobby and /servers, a welcome, a first server for each
 // edition, and a chat filter. Build it into Beacon's plugins folder next to its plugin.toml:
 //
 //	go build -o plugins/example/example ./plugin/example
@@ -64,7 +64,7 @@ func main() {
 		}}); err != nil {
 			return err
 		}
-		return b.Command(plugin.Command{Name: "hub", Description: "Back to the hub", Aliases: []string{"lobby"},
+		return b.Command(plugin.Command{Name: "lobby", Description: "Back to the lobby",
 			Run: func(c *plugin.Call) { send(c.Player, s.Hub) }})
 	})
 }

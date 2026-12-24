@@ -13,7 +13,7 @@
 //		})
 //	}
 //
-// See docs/PLUGINS.md for the plugin's folder and for the protocol underneath, which any language
+// See docs/plugins.md for the plugin's folder and for the protocol underneath, which any language
 // can speak.
 package plugin
 
@@ -95,6 +95,7 @@ type Beacon struct {
 	pending  []eventWant // subscriptions made before setup returned
 	commands map[string]func(*Call)
 	routes   map[string]http.Handler
+	serves   map[string]func(*Request) (any, error)
 	onStop   []func()
 	conns    map[string]*PlayerConn
 	lines    map[string]chan struct{} // the last event of each player, so that theirs stay in order
@@ -125,7 +126,7 @@ func Run(ctx context.Context, setup func(b *Beacon) error) error {
 	}
 	defer c.Close()
 	b := &Beacon{Context: ctx, stop: cancel, addr: addr, secret: secret, c: c, DataDir: os.Getenv("BEACON_PLUGIN_DATA"),
-		events: map[string]*eventHandlers{}, packets: map[packetKey]bool{}, commands: map[string]func(*Call){}, routes: map[string]http.Handler{}, conns: map[string]*PlayerConn{}, lines: map[string]chan struct{}{}}
+		events: map[string]*eventHandlers{}, packets: map[packetKey]bool{}, commands: map[string]func(*Call){}, routes: map[string]http.Handler{}, serves: map[string]func(*Request) (any, error){}, conns: map[string]*PlayerConn{}, lines: map[string]chan struct{}{}}
 	b.Log = slog.New(logHandler{b: b})
 	go b.read()
 	var hello struct {
@@ -162,16 +163,16 @@ func (b *Beacon) begin() error {
 	wants := b.pending
 	b.pending = nil
 	b.mu.Unlock()
-	if len(wants) == 0 {
-		return nil
+	if len(wants) > 0 {
+		if err := b.Request(b.Context, "events.subscribe", map[string]any{"events": wants}, nil); err != nil {
+			return fmt.Errorf("subscribe to events: %w", err)
+		}
 	}
-	if err := b.Request(b.Context, "events.subscribe", map[string]any{"events": wants}, nil); err != nil {
-		return fmt.Errorf("subscribe to events: %w", err)
-	}
-	return nil
+	return b.Notify("plugin.ready", args{}) // plugins that depend on this one may start
 }
 
-// Config reads the plugin's settings, its [plugins.<name>] table in beacon.toml, into v.
+// Config reads the plugin's settings, its [plugins.<name>] table in beacon.toml, into v: a struct whose
+// fields have json tags with the settings' names. What the table leaves out keeps its value in v.
 func (b *Beacon) Config(v any) error {
 	b.mu.Lock()
 	raw := b.config
@@ -319,6 +320,8 @@ func (b *Beacon) answer(method string, params json.RawMessage) (out any) {
 	switch method {
 	case "event.command_run":
 		return b.runCommand(params)
+	case "event.plugin_call":
+		return b.serveCall(params)
 	case "event.http":
 		return b.serveRoute(params)
 	case "player.transfer":

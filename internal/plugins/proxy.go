@@ -55,6 +55,8 @@ var inline = map[string]bool{
 	"proxy.message": true, "proxy.title": true, "proxy.toast": true, "proxy.broadcast": true,
 	"proxy.packet": true, "proxy.kick": true, "proxy.transfer": true,
 	"proxy.ban": true, "proxy.unban": true, "proxy.register_route": true,
+	"proxy.has_permission": true, "proxy.set_permission": true, "proxy.send_message": true,
+	"plugin.list": true, "plugin.ready": true,
 }
 
 func (p *plugin) handleProxy(c *rpcConn, method string, params json.RawMessage) (any, error) {
@@ -81,6 +83,11 @@ func (p *plugin) handleProxy(c *rpcConn, method string, params json.RawMessage) 
 		By      string          `json:"by"`
 		Seconds int64           `json:"seconds"`
 		Path    string          `json:"path"`
+		// Permission and Allow are for permissions, Channel and Data for messages to servers.
+		Permission string `json:"permission"`
+		Allow      *bool  `json:"allow"`
+		Channel    string `json:"channel"`
+		Data       []byte `json:"data"`
 	}
 	switch method { // those that work before the servers are ready
 	case "events.subscribe":
@@ -171,6 +178,23 @@ func (p *plugin) handleProxy(c *rpcConn, method string, params json.RawMessage) 
 	case "proxy.unban":
 		was, err := n.Unban(a.XUID)
 		return fields{"was_banned": was}, err
+	case "proxy.has_permission":
+		return fields{"allowed": p.m.Allowed(a.XUID, n.Role(a.XUID), a.Permission)}, nil
+	case "proxy.set_permission":
+		return nil, p.setPermission(a.XUID, a.Permission, a.Allow)
+	case "proxy.send_message":
+		if a.Server == "" {
+			return nil, notHere(n.SendMessage(a.XUID, a.Channel, a.Data))
+		}
+		for _, q := range n.PlayerInfos() { // any player's connection to that server does
+			if !equalName(q.Server, a.Server) {
+				continue
+			}
+			if err := n.SendMessage(q.XUID, a.Channel, a.Data); err == nil || !errors.Is(err, bridge.ErrNotHere) && !errors.Is(err, bridge.ErrNeedsRelay) {
+				return nil, err
+			}
+		}
+		return nil, &rpcError{Code: codeNoPlayer, Message: "nobody is on " + a.Server + ": a message needs a player there"}
 	case "proxy.connect":
 		return nil, notHere(n.Connect(a.XUID, a.Server))
 	case "proxy.transfer":

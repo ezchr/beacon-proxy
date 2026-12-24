@@ -1,5 +1,5 @@
 // Package plugins runs Beacon's plugins: programs in the plugins folder that Beacon starts,
-// keeps running and talks to over a local, authenticated connection (docs/PLUGINS.md).
+// keeps running and talks to over a local, authenticated connection (docs/plugins.md).
 //
 // Plugins run out of process: each is its own executable, so one built with another toolchain,
 // in another language, or one that crashes, never takes Beacon or its players with it. Beacon
@@ -73,6 +73,8 @@ type Manifest struct {
 	// Command is instead of Executable for a plugin that a program on this machine runs, found in
 	// PATH: ["python3", "main.py"]. It runs in the plugin's folder.
 	Command []string `toml:"command"`
+	// Depends are the plugins that must be there and running before this one starts.
+	Depends []string `toml:"depends"`
 	// Permissions the plugin asks for: "proxy", "inspect", "sign-logins", "players", "commands".
 	Permissions []string `toml:"permissions"`
 }
@@ -151,7 +153,7 @@ type Backend struct {
 	Address   string `json:"address"`
 	Transport string `json:"transport"`
 	// Forwarding is how logins to it are signed: "endstone" (Endstone's [proxies.endgate]) or
-	// "beacon" (Beacon's claim, docs/forwarding.md).
+	// "beacon" (Beacon's claim, the forwarding package).
 	Forwarding string `json:"forwarding"`
 	// JavaNative is java-native = true in beacon.toml: the server speaks Java Edition itself.
 	JavaNative bool `json:"java_native"`
@@ -251,6 +253,12 @@ type Manager struct {
 	routesMu sync.Mutex
 	routes   []route
 
+	// Permission nodes (permissions.go): beacon.toml's groups, and what plugins set, by player
+	// and plugin.
+	permMu      sync.Mutex
+	groups      map[string]Group
+	playerPerms map[string]map[string]map[string]bool
+
 	// owners are the players each plugin reported (players.join), by XUID: the plugin Beacon
 	// asks to kick, message or move them.
 	ownersMu sync.Mutex
@@ -300,6 +308,13 @@ func (m *Manager) scan() (names []string) {
 		return
 	}
 	inFolder := map[string]string{}
+	type found struct {
+		man Manifest
+		dir string
+		cfg Config
+	}
+	var all []found
+	enabled := map[string]bool{}
 	for _, e := range entries {
 		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
 			continue
@@ -324,6 +339,15 @@ func (m *Manager) scan() (names []string) {
 		}
 		if !cfg.Enabled {
 			m.Log.Info("plugins: disabled in beacon.toml", "plugin", man.Name)
+			continue
+		}
+		all = append(all, found{man, dir, cfg})
+		enabled[man.Name] = true
+	}
+	for _, f := range all {
+		man, dir, cfg := f.man, f.dir, f.cfg
+		if err := missing(man, enabled); err != nil {
+			m.Log.Error("plugins: not loaded", "plugin", man.Name, "err", err)
 			continue
 		}
 		m.mu.Lock()

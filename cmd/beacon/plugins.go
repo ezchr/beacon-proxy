@@ -22,7 +22,7 @@ import (
 	"github.com/ezchr/beacon-proxy/internal/proxy"
 )
 
-// Plugins (docs/PLUGINS.md): programs in the plugins folder next to beacon.toml, each run in its
+// Plugins (docs/plugins.md): programs in the plugins folder next to beacon.toml, each run in its
 // own process and talking to Beacon over a loopback connection. This file is what Beacon gives
 // them: its server list, login signing with its forwarding keys, its log.
 
@@ -68,6 +68,7 @@ func startPlugins(ctx context.Context, cfg FileConfig, log *slog.Logger) {
 		Host:    pluginHost{log: log},
 		Log:     log,
 	}
+	pluginManager.SetGroups(cfg.Permissions)
 	bridge.PluginPlayerActions = pluginManager
 	bridge.SetHooks(pluginManager)
 	pluginManager.Start(ctx)
@@ -145,7 +146,7 @@ func (h pluginHost) Sign(plugin string, req plugins.SignRequest) (plugins.SignRe
 	}
 	login := n.PluginLogin
 	if req.Player.Proxied {
-		login = n.PluginLoginBehindProxy // the Java proxy checks bans (docs/PLUGINS.md, player.open)
+		login = n.PluginLoginBehindProxy // the Java proxy checks bans (docs/plugins.md, player.open)
 	}
 	if msg, refused := login(xuid, req.Player.Name, req.Player.Address, s.Name, allowedXUIDs()); refused {
 		h.log.Info("plugins: login refused", "plugin", plugin, "server", s.Name, "xuid", xuid, "name", req.Player.Name, "why", msg)

@@ -8,12 +8,8 @@ import (
 	"testing"
 )
 
-// notInFirstRunFile are settings deliberately left out of the first-run beacon.toml (still in
-// docs/config.md).
-var notInFirstRunFile = map[string]bool{"listing-toggle": true}
-
-// TestEveryConfigKeyDocumented keeps the first-run beacon.toml and docs/config.md complete: every
-// setting Beacon reads must be in both, so neither falls behind the code again.
+// TestEveryConfigKeyDocumented keeps the first-run beacon.toml, the settings' only documentation,
+// complete.
 func TestEveryConfigKeyDocumented(t *testing.T) {
 	keys := map[string]bool{}
 	sections := map[string]bool{"broadcast": true, "advanced": true, "extra": true}
@@ -48,17 +44,10 @@ func TestEveryConfigKeyDocumented(t *testing.T) {
 			keys[m[1]] = true
 		}
 	}
-	doc, err := os.ReadFile("../../docs/config.md")
-	if err != nil {
-		t.Fatal(err)
-	}
 	for k := range keys {
 		word := regexp.MustCompile(`(^|[^a-z-])` + regexp.QuoteMeta(k) + `([^a-z-]|$)`)
-		if !notInFirstRunFile[k] && !word.MatchString(defaultTOMLTemplate) {
+		if !word.MatchString(defaultTOMLTemplate) {
 			t.Errorf("%s is not in the first-run beacon.toml (default-beacon.toml)", k)
-		}
-		if !strings.Contains(string(doc), "`"+k+"`") && !strings.Contains(string(doc), "["+k+"]") {
-			t.Errorf("%s is not in docs/config.md", k)
 		}
 	}
 }

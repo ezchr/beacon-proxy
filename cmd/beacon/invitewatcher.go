@@ -97,7 +97,7 @@ func readXUIDLists(paths []string, log *slog.Logger) []string {
 // parseInviteInterval), at the operator's discretion - the reasons above still apply.
 const inviteRateLimit = 10 * time.Second
 
-// minInviteInterval is the fastest /invites/start?interval= accepts (0.25 s: what ZID ran at with no 429s, 2026-11-10).
+// minInviteInterval is the fastest /invites/start?interval= accepts (0.25 s: Xbox did not refuse any at that rate).
 const minInviteInterval = 250 * time.Millisecond
 
 // parseInviteInterval reads /invites/start's optional interval (a Go duration such as "1s" or

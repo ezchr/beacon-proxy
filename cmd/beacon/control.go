@@ -45,7 +45,7 @@ const controlBroadcastPrefix = "/broadcast/"
 const primaryBroadcast = "primary"
 
 // controlSrv is this process's control server, or nil in a process that runs none (a -login
-// broadcaster, which shares config.json - and so its control_port - with the main relay).
+// broadcaster, which shares beacon.toml - and so its control_port - with the main relay).
 var controlSrv *controlServer
 
 type controlServer struct {

@@ -78,6 +78,7 @@ func (p *plugin) supervise(ctx context.Context) {
 			p.log().Error("plugins: supervisor panicked; the plugin is off until Beacon restarts", "panic", r)
 		}
 	}()
+	p.waitDepends(ctx)
 	backoff := p.m.MinBackoff
 	for ctx.Err() == nil {
 		started := time.Now()
@@ -342,6 +343,9 @@ func (p *plugin) handle(c *rpcConn, method string, params json.RawMessage) (any,
 	h := p.m.Host
 	if method == "events.subscribe" || strings.HasPrefix(method, "proxy.") {
 		return p.handleProxy(c, method, params)
+	}
+	if strings.HasPrefix(method, "plugin.") {
+		return p.handleBetween(c, method, params)
 	}
 	switch method {
 	case "backends.list":

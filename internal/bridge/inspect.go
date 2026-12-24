@@ -15,7 +15,7 @@ import (
 
 // Inspecting a player: a plugin that checks how players play (an anticheat) gets everything that
 // passes between a player and their server, in order, and may drop what the player sends. See
-// "Inspecting players" in docs/PLUGINS.md.
+// "Inspecting players" in docs/plugins.md.
 //
 // What the player had seen when they did something matters more than when Beacon sent it, so every
 // batch to an inspected player is followed by a mark: a NetworkStackLatency of Beacon's own. The

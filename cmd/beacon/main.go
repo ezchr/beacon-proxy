@@ -1,7 +1,6 @@
 // Command beacon broadcasts a Bedrock server over Xbox Live as a joinable Friends-tab world,
-// and relays real players straight into the server over NetherNet - without the
-// fake-handshake-then-TransferPacket trick MCXboxBroadcast uses. See the accompanying README
-// for the full explanation of why that distinction matters and what's still unverified.
+// and relays players between your servers, so that they can switch without leaving the game.
+// See the README.
 package main
 
 import (
@@ -64,23 +63,9 @@ var loginVerifier *session.Session
 var errTokenRenewal = errors.New("proactive session renewal")
 
 func main() {
-	debug, offline := false, false
-	for _, a := range os.Args[1:] {
-		if a == "-debug" || a == "--debug" {
-			debug = true
-		}
-		if a == "-offline" || a == "--offline" {
-			offline = true
-		}
-	}
-	level := slog.LevelInfo
-	if debug {
-		level = slog.LevelDebug
-	}
-	log := slog.New(newConsoleHandler(os.Stdout, level))
-	slog.SetDefault(log)
-
 	if len(os.Args) > 1 {
+		log := slog.New(newConsoleHandler(os.Stdout, slog.LevelInfo))
+		slog.SetDefault(log)
 		switch os.Args[1] {
 		case "accounts":
 			exit(runAccounts(os.Args[2:], log))
@@ -92,10 +77,29 @@ func main() {
 			return
 		}
 	}
+	opt, err := parseOptions(os.Args[1:])
+	switch {
+	case err != nil:
+		fmt.Fprintf(os.Stderr, "%v\n\n%s", err, usage)
+		os.Exit(2)
+	case opt.help:
+		fmt.Print(usage)
+		return
+	case opt.version:
+		fmt.Println("beacon", pluginHost{}.Version())
+		return
+	}
+	debug, offline := opt.debug, opt.offline
+	level := slog.LevelInfo
+	if debug {
+		level = slog.LevelDebug
+	}
+	log := slog.New(newConsoleHandler(os.Stdout, level))
+	slog.SetDefault(log)
 
 	// `-login [FILE]`: sign in (or reuse FILE's cached token) and broadcast as an EXTRA
 	// broadcaster under that account, in THIS process, until Ctrl+C - a standalone
-	// broadcast-only run, not a one-shot sign-in step. It does not touch config.json and does
+	// broadcast-only run, not a one-shot sign-in step. It does not touch beacon.toml and does
 	// not require restarting whatever main relay process is already running: this is meant to
 	// be started and left running as its own process, the same way the main relay is, just
 	// scoped to one extra account. See runLoginBroadcast in broadcasts.go.
@@ -104,7 +108,7 @@ func main() {
 	// (token2.json, token3.json, ... - token.json is always the primary) so running
 	// `-login` repeatedly, once per extra account, needs no filename bookkeeping.
 	//
-	// It still shares config.json's BACKEND settings (transport/address/compression/allowed
+	// It still shares beacon.toml's BACKEND settings (transport/address/compression/allowed
 	// XUIDs) - those describe the server being broadcast, not the account - but starts neither
 	// a ping server nor a direct-IP door: both are already running in the main relay process
 	// and a second one here would either fight over the same port or duplicate the front door.
@@ -155,7 +159,7 @@ func main() {
 	}
 
 	// Records the last time each connecting friend actually reached a real backend, so
-	// cmd/friends/pruneinactive can later tell apart a friend who genuinely never plays from one
+	// tools/friends/pruneinactive can later tell apart a friend who genuinely never plays from one
 	// who simply has not connected in a while. See friendactivity's own package doc for why this
 	// is a plain file the relay writes rather than something pruneinactive computes itself - it
 	// has no other way to know who has actually joined.
@@ -179,7 +183,7 @@ func main() {
 		return pluginManager.Names()
 	}
 
-	// Plugins (plugins.go, docs/PLUGINS.md): started before the sign-in so a plugin never waits on
+	// Plugins (plugins.go, docs/plugins.md): started before the sign-in so a plugin never waits on
 	// Xbox Live; they stop when Beacon does.
 	pluginCtx, stopPlugins := context.WithCancel(ctx)
 	offlineMode, stopBeacon = offline, stop
@@ -193,7 +197,7 @@ func main() {
 		// -offline: beacon.toml and the plugins only. No Xbox sign-in, no broadcast, no control
 		// port and no door for Bedrock players: for trying plugins against test servers without
 		// touching any account.
-		log.Warn("offline mode: no sign-in, no broadcast, no door for Bedrock players; only plugins run (end or Ctrl+C to stop)")
+		log.Warn("offline mode: no sign-in, no broadcast, no door for Bedrock players; only plugins run (type test for test players, end to stop)")
 		<-ctx.Done()
 		return
 	}
@@ -345,7 +349,7 @@ func main() {
 		}
 		cancelProbe()
 	default:
-		log.Error("unknown backend_transport in config.json - use \"raknet\", \"nethernet\" or \"nethernet-norelay\"",
+		log.Error("unknown backend_transport in beacon.toml - use \"raknet\", \"nethernet\" or \"nethernet-norelay\"",
 			"value", cfg.BackendTransport)
 		exit(1)
 	}

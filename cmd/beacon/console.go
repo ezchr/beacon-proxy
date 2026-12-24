@@ -55,6 +55,7 @@ func controlCommand(fields []string) []string {
 }
 
 func consoleCommand(fields []string, stop context.CancelFunc) []string {
+	network := pluginNetwork() // the relay's, or with -offline the plugins'
 	switch strings.ToLower(strings.TrimPrefix(fields[0], "/")) {
 	case "end", "stop", "shutdown":
 		stop()
@@ -107,12 +108,14 @@ func consoleCommand(fields []string, stop context.CancelFunc) []string {
 			return []string{fields[0] + " needs mode = \"relay\"."}
 		}
 		return network.Moderate(strings.Join(fields, " "))
+	case "test":
+		return testCommand(fields[1:])
 	case "debug":
 		return bridge.DebugCommand(strings.Join(fields[1:], " "))
 	case "invites", "friendadd":
 		return controlCommand(fields)
 	case "help", "?":
-		return []string{
+		help := []string{
 			"end                       stop Beacon",
 			"glist                     players on every server",
 			"send <player|all> <srv>   move players to a server",
@@ -128,6 +131,10 @@ func consoleCommand(fields []string, stop context.CancelFunc) []string {
 			"invites start|stop|status Xbox invites to the players beacon scrape found",
 			"friendadd <from>|stop|status  friend requests to the players seen on <from>",
 		}
+		if offlineMode {
+			help = append(help, strings.Split(testUsage, "\n")...)
+		}
+		return help
 	}
 	return []string{fmt.Sprintf("Unknown command %q. Type help.", fields[0])}
 }

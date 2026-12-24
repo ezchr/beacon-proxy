@@ -1,7 +1,19 @@
 // Package forwarding is Beacon's player-info forwarding: the signed claim Beacon puts in each
 // login it makes to a backend in relay mode, and the check a backend runs on it. A Go backend
 // (Dragonfly, for example) imports this package; backends in other languages implement the same
-// check from docs/forwarding.md.
+// check:
+//
+// The claim is a JSON object (Claim) in the login's client data, under Field. mac is the base64
+// HMAC-SHA256 of MACInput with the bytes of Beacon's forwarding.secret. Accept a login only if
+//
+//  1. v is 1 and mac matches (compare in constant time);
+//  2. server is the server's own name in beacon.toml;
+//  3. iat (Unix seconds) is within 60 seconds of the server's clock;
+//  4. jti has not been seen in the last two minutes;
+//  5. the server runs the normal encryption handshake with the login's key, which is what makes a
+//     copied login useless.
+//
+// Then xuid, name and ip can be trusted.
 package forwarding
 
 import (

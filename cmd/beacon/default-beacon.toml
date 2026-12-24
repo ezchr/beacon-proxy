@@ -34,22 +34,21 @@ trust-skins = true
 ping-passthrough = "off"
 
 [servers]
-# Your servers, as name = "host:port", or a table with options:
-# survival = { address = "127.0.0.1:19134", forwarding = "endstone", resource-packs = "on-join", hold = "90s" }
-#   forwarding      how it learns the player's XUID: left out (Beacon signs it) | "endstone" (Endstone 0.12+)
-#   resource-packs  true: downloaded on joining the network | false: never sent | "on-join": downloaded on joining that server
-#   java-native        true: the server takes Java players itself; Java plugins (Delta) skip it
-#   java-address       "host:port" Java players reach a java-native server at: plugins transfer them there
-#   keep-player-packs  true: players' own global resource packs stay on, under this server's packs (the
-#                   download stays required if the server requires it); everywhere for a server whose packs
-#                   everyone gets, on the joins for it for an "on-join" server
-#   hold            "90s": keep players here while the server restarts (60s if left out) | false: move them at once
-#   transport       "nethernet" | "raknet" | "tcp"
-#   allowed         ["xuid", ...]
-#   hold-message    "Restarting, hold on..."   hold-reasons ["maintenance"]
-#   encryption      false (tcp only)            compression false (tcp only)
-#   protocols       [2193]   native [2225]   client-side-generation true
-{{- range .Servers}}
+# Your servers: name = "host:port", or a table with options:
+#   survival = { address = "127.0.0.1:19134", forwarding = "endstone", hold = "90s" }
+#
+#   forwarding         "endstone" for BDS with Endstone 0.12+; leave it out for every other server
+#   transport          "nethernet" (default), "raknet" for servers that only speak RakNet, or "tcp" (Dragonfly)
+#   resource-packs     true (default): all players download them; "on-join": only those who go there; false: nobody
+#   keep-player-packs  true: players' own resource packs stay on under the server's
+#   hold               how long players wait here while the server restarts (default "60s"); false: they move on
+#   hold-message       the title they see meanwhile
+#   hold-reasons       ["see you soon"]: kick messages that also mean the server is restarting
+#   allowed            ["xuid"]: only these players may join it
+#   encryption, compression   false: turn it off on a "tcp" server's link
+#   java-native, java-address   true and "host:port": the server takes Java players itself, at that address
+#   protocols, native  [2193]: the game versions it takes, and newer ones it speaks itself
+#   client-side-generation   true: BDS players build far chunks themselves{{- range .Servers}}
 {{- if or .Transport .Forwarding .NoPacks .PacksOnJoin}}
 {{.Name}} = { address = {{q .Address}}{{if .Transport}}, transport = {{q .Transport}}{{end}}{{if .Forwarding}}, forwarding = {{q .Forwarding}}{{end}}{{if .NoPacks}}, resource-packs = false{{else if .PacksOnJoin}}, resource-packs = "on-join"{{end}} }
 {{- else}}
@@ -57,7 +56,7 @@ ping-passthrough = "off"
 {{- end}}
 {{- end}}
 
-# Where players join, in order.
+# Where players join, in order. If their server stops, they go to the next one that is up.
 try = {{list .Try}}
 
 [forced-hosts]
@@ -73,7 +72,7 @@ host-name = {{q .HostName}}
 # after it and keeps it up to date.
 admins = {{list .Admins}}
 
-# XUIDs of moderators: /kick, /unmute, /mutelist, /banlist, and /ban and /mute for up to 1 day,
+# XUIDs of moderators: /glist, /kick, /unmute, /mutelist, /banlist, and /ban and /mute for up to 1 day,
 # unbanning only their own bans.
 moderators = []
 
@@ -87,15 +86,15 @@ player-count = {{q (or .PlayerCount "world")}}
 # Server this world's players join first. Empty: try.
 server = {{q .Server}}
 
-# only-allowed = true             # refuse players not on that server's allowed list ("This world
-#                                 # is invite-only.") instead of sending them to another server
-
+# only-allowed = true             # players not on that server's allowed list can't join through this world
+# listing-toggle = false          # take /broadcast on|off away from admins
 # protected = ["Bot*"]            # names staff can't ban, mute or kick
-# allowed-xuids = ["xuid"]        # only these players may join the network
-# update-interval-seconds = 30    # how often the Friends-tab world is refreshed
-# Another world on another Xbox account: beacon accounts add <name>
-# In an extra world: inviters = ["a", "b"] sends its invites from those accounts in turn;
-# members = ["a", "b"] has those accounts join it and show it to their friends.
+# allowed-xuids = ["xuid"]        # only these players may join at all
+# update-interval-seconds = 30    # how often the world on the Friends tab is refreshed
+#
+# More worlds, each on its own Xbox account: beacon accounts add <name>  (docs/broadcasting.md)
+#   inviters = ["a", "b"]         # these accounts send this world's invites in turn (one: inviter = "a")
+#   members = ["a", "b"]          # these accounts show this world to their friends too
 {{- range .Extra}}
 
 # Another world, hosted by another account. Add one with: beacon accounts add <name>
@@ -128,53 +127,55 @@ inviter = {{q .Inviter}}
 {{- end}}
 {{- end}}
 
-# Programs in the plugins folder (e.g. Delta for Java players): [plugins.<name>] settings, see docs/PLUGINS.md.
-# [plugins.delta]
+# Plugins (docs/plugins.md) run from the plugins folder. Settings of one go in [plugins.<name>];
+# enabled = false turns it off.
+# [plugins.example]
+# hub = "lobby"
 
+# What players may do in plugins, by group. "everyone" and "moderators" need no players list; admins may do all.
+# [permissions.vip]
+# players = ["xuid"]
+# allow = ["queue.*"]
+# deny = ["queue.staff"]
+
+# Nothing below has to be changed for a normal network.
 [advanced]
-# Switch between servers in the same dimension using a brief fade instead of a dimension screen.
-# On by default; set false and /beacon reload to restore the original switch path.
+
+# --- Switching servers ---
+# Fade between servers instead of the dimension loading screen.
 seamless-switches = {{.SeamlessSwitches}}
-# Local HTTP API on 127.0.0.1.
-control-port = {{.ControlPort}}
-
-# Let your servers share chat through the control API.
-cross-server-chat = {{.CrossServerChat}}
-
-# Beacon's /ban, /mute, /kick and related commands.
-# moderation = true
-# What /kick does: "network" disconnects, "server" sends the player to another of your servers.
-# kick = "network"
-
-# Flood limits. 0: no limit.
-login-ratelimit = 0
-packets-per-second = 0
-# packets-per-second is an average over this many seconds (short bursts pass), and a single second
-# over packet-burst times it is too many anyway (-1: no burst check).
-packet-window = 7
-packet-burst = 4
-# Most players online from one IP, and most connections from it not logged in yet (0: off).
-sessions-per-ip = 0
-
-# Show this player count on the Friends tab instead of the real one. 0: off.
-fake-player-count = {{.FakePlayerCount}}
-
-# Or a Friends-tab count that wanders between min and max, moving by at most max-step at each
-# update (every 30 s). Example: { min = 16, max = 26, max-step = 2 }. max = 0: off.
-fake-player-drift = {{with .FakePlayerDrift}}{ min = {{.Min}}, max = {{.Max}}, max-step = {{.MaxStep}} }{{else}}{ min = 0, max = 0, max-step = 1 }{{end}}
-
-# Where players are sent to rejoin, for "on-join" packs. Empty: they're asked to rejoin.
+# Your own address, where players are sent when they must rejoin to download packs. Without it they are asked to.
 {{if .RejoinAddress}}rejoin-address = {{q .RejoinAddress}}{{else}}# rejoin-address = "play.example.com:19132"{{end}}
 
-# Rarely needed (docs/config.md):
-# compression = "snappy"           # with players: "snappy" | "flate" | "none"
-# compression-threshold = 256      # bytes; smaller packets aren't compressed
-# protocol = 0                     # with version = "1.26.60": advertise another game version
-# acme-http-address = ":80"        # where Let's Encrypt checks your domain
-{{if .NetworkDir}}network-dir = {{q .NetworkDir}}{{else}}# network-dir = "network"         # cache of your servers' content and packs{{end}}
-{{if .DisableClientEncryption}}disable-client-encryption = true{{else}}# disable-client-encryption = false   # only if a client version can't log in{{end}}
-# world-join-nonce = true          # Friends-tab and invite joins must have joined the world's session, as in Minecraft
-# library-logins = "refuse"        # "refuse" | "log" | "off": logins with a client library's default data (bots)
-# nethernet-udp-port = 0           # 0: a random UDP port per NetherNet player; a port (19200): all on that one, open it in the firewall
-# nethernet-ipv6 = true             # false: offer NetherNet players IPv4 only
-# nethernet-encryption = false      # Minecraft encryption on NetherNet too (off: skipped like Hive; DTLS encrypts)
+# --- Staff and chat ---
+# moderation = true               # Beacon's /ban, /mute and /kick; false leaves them to your servers
+# kick = "network"                # what /kick does: "network" disconnects, "server" moves them to another server
+cross-server-chat = {{.CrossServerChat}}        # your servers may share chat through the control port
+
+# --- Limits (0: off) ---
+login-ratelimit = 0               # least milliseconds between two joins from one IP
+sessions-per-ip = 0               # most players online from one IP
+packets-per-second = 0            # most packets a player may send, on average over packet-window seconds (500 is safe)
+packet-window = 7
+packet-burst = 4                  # more than this many times that in one second is always too many (-1: off)
+
+# --- Ports ---
+control-port = {{.ControlPort}}              # HTTP API on 127.0.0.1 for your own scripts (README)
+# nethernet-udp-port = 0          # the one UDP port all players' games use, e.g. 19200; 0: a random one each
+# nethernet-ipv6 = true           # false: IPv4 only
+# acme-http-address = ":80"       # where Let's Encrypt checks your domain
+
+# --- Player count on the Friends tab ---
+fake-player-count = {{.FakePlayerCount}}             # show this number (0: the real one)
+# or one that wanders between min and max (max = 0: off)
+fake-player-drift = {{with .FakePlayerDrift}}{ min = {{.Min}}, max = {{.Max}}, max-step = {{.MaxStep}} }{{else}}{ min = 0, max = 0, max-step = 1 }{{end}}
+
+# --- Connection ---
+# compression = "snappy"          # with players: "snappy", "flate" or "none"
+# compression-threshold = 256     # smaller packets (bytes) are not compressed
+# world-join-nonce = true         # Friends-tab joins must come through Xbox, as in the game; keeps bots out
+# library-logins = "refuse"       # logins that come from a bot library: "refuse", "log" or "off"
+# nethernet-encryption = false    # the game's encryption on top of the connection's own
+{{if .DisableClientEncryption}}disable-client-encryption = true{{else}}# disable-client-encryption = false   # leave it: it stops copied logins{{end}}
+# protocol = 0                    # with version = "1.26.60": show another game version
+{{if .NetworkDir}}network-dir = {{q .NetworkDir}}{{else}}# network-dir = "network"         # where your servers' content and packs are kept{{end}}

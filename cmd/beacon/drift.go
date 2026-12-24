@@ -102,7 +102,7 @@ var (
 )
 
 // sharedPlayerDrift returns the process-wide drift, built from the first config it is given (every
-// broadcast in a process shares one config.json), or nil when drift is off.
+// broadcast in a process shares one beacon.toml), or nil when drift is off.
 func sharedPlayerDrift(cfg FileConfig) *playerCountDrift {
 	sharedDriftOnce.Do(func() {
 		sharedDrift = newPlayerCountDrift(cfg, time.Now, func(n int) int { return rand.IntN(2*n+1) - n })

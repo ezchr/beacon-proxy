@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -97,6 +98,8 @@ func dial(b *plugin.Beacon, name, xuid string) (*client, error) {
 				x.mu.Lock()
 				x.cmd = pk
 				x.mu.Unlock()
+			case *packet.ScriptMessage:
+				x.add("script " + pk.Identifier)
 			case *packet.NetworkStackLatency:
 				_ = c.WritePacket(&packet.NetworkStackLatency{Timestamp: pk.Timestamp * 1_000_000}) // as the game does
 			case *packet.ChangeDimension:
@@ -174,7 +177,19 @@ func testPlugin(b *plugin.Beacon) error {
 	}
 	all := func() string { mu.Lock(); defer mu.Unlock(); return strings.Join(events, " | ") }
 
+	b.OnMessage("beacon:test", func(e *plugin.MessageEvent) { note("message %s %s %s", e.Player.Name, e.Player.Server, e.Data) })
+	b.Serve("double", func(r *plugin.Request) (any, error) {
+		var n int
+		if err := r.Params(&n); err != nil {
+			return nil, err
+		}
+		if n == 13 {
+			panic("unlucky")
+		}
+		return n * 2, nil
+	})
 	b.OnLogin(func(e *plugin.LoginEvent) {
+		_ = e.Player.SetPermission("vip.*", true)
 		note("login %s %s %s %s", e.Player.Name, e.Player.Edition, e.Player.Address, e.Player.Plugin)
 		if e.Player.Name == "Banned" {
 			e.Deny("not you")
@@ -273,6 +288,9 @@ func testPlugin(b *plugin.Beacon) error {
 	if err := b.Command(plugin.Command{Name: "server", Run: func(c *plugin.Call) { c.Reply("my server") }}); err != nil {
 		return err
 	}
+	if err := b.Command(plugin.Command{Name: "lounge", Permission: "vip.lounge", Run: func(c *plugin.Call) { c.Reply("the lounge") }}); err != nil {
+		return err
+	}
 	if err := b.Command(plugin.Command{Name: "ping", Role: plugin.Admin, Run: func(c *plugin.Call) { c.Reply("my ping") }}); err != nil {
 		return err
 	}
@@ -340,6 +358,36 @@ func testPlugin(b *plugin.Beacon) error {
 		check("packet event", noted("time 1"), all())
 		check("login check", noted("check Steve Test PC login true client data true"), all())
 		check("inspection starts", noted("first: start Steve on two resumed false start game true state 0"), all())
+		check("permissions", p.HasPermission("vip.lounge") && !p.HasPermission("other") && p.HasPermission("group.a") && !p.HasPermission("group.b"))
+		x.command("/lounge")
+		check("command with a permission", x.saw("text the lounge"))
+		_ = p.SetPermission("vip.lounge", false)
+		check("permission taken away", !p.HasPermission("vip.lounge") && p.HasPermission("vip.other"))
+		x.command("/lounge")
+		check("command without its permission", x.saw("server two got /lounge"))
+		_ = p.UnsetPermission("vip.lounge")
+		check("permission back", p.HasPermission("vip.lounge"))
+		check("message to a server", p.SendMessage("beacon:test", []byte("hi")) == nil && b.SendToServer("TWO", "beacon:test", []byte("all")) == nil)
+		check("message from a server", noted("message Steve two re: hi") && noted("message Steve two re: all"), all())
+		check("message to nobody", b.SendToServer("one", "beacon:test", nil) != nil && p.SendMessage("other:test", nil) != nil)
+		_ = x.c.WritePacket(&packet.ScriptMessage{Identifier: "beacon:test", Data: []byte("fake")})
+		_ = x.c.WritePacket(&packet.ScriptMessage{Identifier: "game:test", Data: []byte("real")})
+		check("the game can't fake a message", x.saw("script game:test") && !strings.Contains(all(), "fake") && !x.sawNow("script beacon:test"), all())
+		var twice int
+		check("call", b.Call(b.Context, "e2e", "double", 21, &twice) == nil && twice == 42, twice)
+		check("failed calls", b.Call(b.Context, "e2e", "double", 13, nil) != nil && b.Call(b.Context, "e2e", "nope", 1, nil) != nil && b.Call(b.Context, "nobody", "x", 1, nil) != nil)
+		info, err := b.Plugins()
+		check("plugins", err == nil && len(info) == 1 && info[0].Name == "e2e" && info[0].Running, info, err)
+		var ticks atomic.Int32
+		stopTicks := b.Every(20*time.Millisecond, func() { ticks.Add(1) })
+		b.After(10*time.Millisecond, func() { ticks.Add(100) })
+		b.After(10*time.Millisecond, func() { ticks.Add(1000) })()
+		check("timers", until(func() bool { return ticks.Load() >= 102 }))
+		stopTicks()
+		time.Sleep(30 * time.Millisecond)
+		was0 := ticks.Load()
+		time.Sleep(80 * time.Millisecond)
+		check("stopped timers", ticks.Load() == was0 && was0 < 1000, was0)
 		x.say("dropme")
 		x.say("mark me")
 		check("inspected batch", noted("first: saw the server's text on two"), all())
@@ -421,6 +469,8 @@ func gameServer(t *testing.T, name string) string {
 						say("server " + name + " heard " + pk.Message)
 					case *packet.NetworkStackLatency:
 						say("got a latency answer")
+					case *packet.ScriptMessage:
+						_ = c.WritePacket(&packet.ScriptMessage{Identifier: pk.Identifier, Data: append([]byte("re: "), pk.Data...)})
 					case *packet.CommandRequest:
 						say("server " + name + " got " + pk.CommandLine)
 					}
@@ -483,6 +533,7 @@ func TestPluginEndToEnd(t *testing.T) {
 	}
 	m := &plugins.Manager{Dir: filepath.Dir(dir), Host: host{n, log}, Log: log, StopTimeout: 3 * time.Second,
 		Configs: map[string]plugins.Config{"e2e": {Enabled: true, Settings: map[string]any{"listen": "x"}}}}
+	m.SetGroups(map[string]plugins.Group{"everyone": {Allow: []string{"group.*"}}, "staff": {Players: []string{testXUID}, Deny: []string{"group.b"}}})
 	bridge.PluginPlayerActions = m
 	bridge.SetHooks(m)
 	defer bridge.SetHooks(nil)

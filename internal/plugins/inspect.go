@@ -15,7 +15,7 @@ import (
 )
 
 // Plugin API 3, inspecting players: a connection that starts with inspect.open carries every
-// inspected player's packets as binary frames (docs/PLUGINS.md, "inspect.open"). Beacon queues what
+// inspected player's packets as binary frames (docs/plugins.md, "inspect.open"). Beacon queues what
 // goes to the plugin and only ever waits for the answer about a packet of the player's own.
 
 // Frames to the plugin: a little endian uint32 length, the type, the player's number (uint32), then:

@@ -988,6 +988,12 @@ func (s *switchSession) readBackend(l *link, first bool) {
 			if (id == packet.IDPlayerList || id == packet.IDPlayerSkin) && TrustSkins.Load() {
 				rw = trustSkins(rw)
 			}
+			if channel, data, ok := scriptMessage(id, payload); ok {
+				if h := pluginHooks(); h != nil {
+					h.ServerMessage(s.playerInfo(), channel, data)
+				}
+				continue
+			}
 			if h := pluginHooks(); h != nil && h.WantsPacket(true, id) {
 				if rw = s.pluginPacket(h, true, rw); rw == nil {
 					continue
@@ -1209,6 +1215,9 @@ func (s *switchSession) readClient() {
 			}
 			sub := clientSubClient(raw)
 			s.debugPacket("client", headerValue(raw), id, payload)
+			if _, _, ok := scriptMessage(id, payload); ok {
+				continue // only plugins send servers these
+			}
 			if h := pluginHooks(); h != nil && sub == clientSubOf(s) && h.WantsPacket(false, id) {
 				if raw = s.pluginPacket(h, false, raw); raw == nil {
 					continue

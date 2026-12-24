@@ -69,6 +69,10 @@ type rpcConn struct {
 	out  chan []byte
 	once sync.Once
 	gone chan struct{} // closed once the connection is ending
+	// plugin is whose it is, since when; ready once the plugin says it is set up.
+	plugin string
+	since  time.Time
+	ready  atomic.Bool
 	// seq and waiting are Beacon's requests to the plugin (ask).
 	seq     atomic.Uint64
 	waiting sync.Map // id -> chan message
@@ -224,6 +228,7 @@ func (p *plugin) serveConn(ctx context.Context, c net.Conn, secret string) {
 		return
 	}
 	_ = c.SetReadDeadline(time.Time{})
+	rc.plugin, rc.since = p.name, time.Now()
 	p.setConn(rc) // replaces an older connection of the same run
 	defer func() {
 		p.m.dropConn(rc)

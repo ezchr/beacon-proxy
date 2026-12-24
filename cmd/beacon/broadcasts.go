@@ -352,7 +352,7 @@ func nextTokenFile(dir string) string {
 // again later just resumes broadcasting rather than forcing a fresh sign-in) and broadcast as
 // an extra broadcaster under that account, IN THIS PROCESS, until Ctrl+C. This is a standalone
 // run meant to be started and left running on its own, same as the main relay - it does not
-// write to or read extra_broadcasts in config.json, only its shared backend settings.
+// write to or read extra_broadcasts in beacon.toml, only its shared backend settings.
 //
 // One account can only run one broadcast: claimXUID (shared with the main relay's own
 // extra_broadcasts loop) rejects a second broadcast signed in as the same Xbox account WITHIN
@@ -384,7 +384,7 @@ func runLoginBroadcast(file string, debug, noFriendAccept bool, log *slog.Logger
 	}
 
 	name := strings.TrimSuffix(strings.TrimSuffix(file, ".json"), "-token")
-	// The world and host names default to config.json's own, as they do for extra_broadcasts
+	// The world and host names default to beacon.toml's own, as they do for extra_broadcasts
 	// entries (see resolveBroadcasts) - without this a -login broadcast showed blank ones.
 	b := BroadcastConfig{Name: name, TokenFile: file, HostName: cfg.HostName, WorldName: cfg.WorldName,
 		NoFriendAccept: noFriendAccept}.forBroadcast(cfg)

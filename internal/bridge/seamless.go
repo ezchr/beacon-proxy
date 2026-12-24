@@ -69,9 +69,9 @@ func (s *switchSession) canSwitchSeamlessly(sg *packet.StartGame) bool {
 
 func (t *transfer) screenless() bool { return t.seamless && !t.fallback.Load() }
 
-// clearedColumn replaces all old block sections, including columns absent from
+// EmptyColumn replaces all old block sections, including columns absent from
 // the destination. Biome palettes contain plains; no blocks or cached blobs.
-func clearedColumn(pos [2]int32, dim int32) *packet.LevelChunk {
+func EmptyColumn(pos [2]int32, dim int32) *packet.LevelChunk {
 	sections := 24
 	if dim == dimNether {
 		sections = 8
@@ -116,7 +116,7 @@ func (s *switchSession) moveSeamlesslyLocked(l, old *link, server ServerConfig, 
 		seamless: true, spawnReady: make(chan struct{}), groundColumns: map[[2]int32]bool{}}
 	var clear []packet.Packet
 	for pos := range s.switchChunks {
-		clear = append(clear, clearedColumn(pos, s.dimension))
+		clear = append(clear, EmptyColumn(pos, s.dimension))
 	}
 	s.forgetSwitchChunks()
 	s.transfer, s.cur = t, l

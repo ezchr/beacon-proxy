@@ -1,53 +1,27 @@
 # Scraper
 
-`beacon scrape` joins a Bedrock server, or a friend's world on the Friends tab, as a normal
-signed-in player and writes down the players it sees there. Beacon can then send them Xbox invites
-or friend requests. It is optional; most setups don't need it.
+`beacon scrape` joins a server, or a friend's world, as a normal player and writes down who is there, so
+that Beacon can invite them. It needs an Xbox account of its own, not the one that hosts your world; it
+asks you to sign in the first time.
 
-## Setting it up
+Run it in Beacon's folder, in a second terminal:
 
-The scraper uses **its own Xbox account**, never the one that hosts your world, so the hosting
-account only ever hosts.
+```
+beacon scrape play.example.com:19132     a server
+beacon scrape -friend SomeGamertag       the world a friend has open
+beacon scrape                            every world the account's friends have open
+beacon worlds                            list those worlds
+```
 
-1. Open a second terminal **in Beacon's folder** (the one with `beacon.toml`).
-2. Run the scraper with a target:
+It runs until Ctrl+C, or until the server has been out of reach for a minute, and never writes a player twice. `beacon scrape -h` lists the other options.
 
-   ```
-   ./beacon scrape play.example.com:19132     # a server, by address
-   ./beacon scrape -friend SomeGamertag       # the world a friend has open on the Friends tab
-   ./beacon scrape                            # every world the scraper account's friends have open
-   ```
+Then, in Beacon's console:
 
-3. The first time, it asks you to sign in: use the scraper's Xbox account. The sign-in is kept in
-   `tokens/scraper.json`.
+```
+invites start                            Xbox invites to the players it found
+friendadd play.example.com:19132         friend requests to the players seen there
+```
 
-It keeps running until you stop it (Ctrl+C), reconnects when it is dropped, and never writes the
-same player twice. Players from servers go to `server_players.txt`, players from friends' worlds to
-`world_players.txt`, next to `beacon.toml`, where Beacon reads them.
+Both have `stop` and `status`, and skip players who are friends or have joined already.
 
-`./beacon worlds` lists the worlds the scraper account's friends have open right now, busiest
-first, to pick a `-friend` target.
-
-Other options: `-experience <id>` (a featured server, by its experience id), `-reconnect-delay`,
-`-advertise` (show the joined world to the scraper account's own friends), `-no-friend-accept`,
-`-token <file>`. `./beacon scrape -h` lists them all.
-
-## Using what it found
-
-In Beacon's console:
-
-| Command | |
-|---|---|
-| `invites start` | send Xbox invites to the found players, one at a time, over and over |
-| `invites stop`, `invites status` | |
-| `friendadd play.example.com:19132` | send friend requests, from the hosting account, to the players seen on that server or world |
-| `friendadd stop`, `friendadd status` | |
-
-The same actions are on the [control API](control-api.md). Players who already joined, or who are
-already friends, are skipped.
-
-## Be careful
-
-Joining other people's servers to collect players, and sending invites, can break those servers'
-rules and Xbox Live's terms, and accounts that send many invites get rate-limited or restricted.
-Use it on servers you have permission for, and send invites slowly.
+Many servers forbid this, and Xbox restricts accounts that send many invites. Only use it where you may.

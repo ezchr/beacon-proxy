@@ -61,7 +61,7 @@ import (
 // Discovered XUIDs are appended to one of two files, depending on where they were seen: players
 // from servers joined by address go to serverPlayersFile (tagged with that address), players from
 // friends' Friends-tab worlds go to worldPlayersFile (tagged with world name and host). Both are
-// relative to cwd, matching this whole project's convention (config.json, token.json) of a run
+// relative to cwd, matching this whole project's convention (beacon.toml, token.json) of a run
 // directory holding everything one instance needs.
 const (
 	serverPlayersFile = "server_players.txt"

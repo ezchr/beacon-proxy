@@ -81,6 +81,7 @@ func reloadBeaconToml() []string {
 	applyLive(next)
 	out = append(out, fmt.Sprintf("seamless same-dimension switches: %t", next.SeamlessSwitches))
 	if pluginManager != nil {
+		pluginManager.SetGroups(next.Permissions)
 		pluginManager.SetConfigs(next.Plugins) // applied by Reload, after this
 		// After the unlock: the plugins read the new list through running.
 		defer func() { go pluginManager.BackendsChanged() }()

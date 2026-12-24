@@ -11,7 +11,7 @@ import (
 )
 
 // LocalConn is a player's connection made on this machine by a plugin
-// (player.open, docs/PLUGINS.md). The relay serves it as a
+// (player.open, docs/plugins.md). The relay serves it as a
 // Bedrock player's (HandleLocal). Each Write is one packet batch and each ReadPacket returns one.
 type LocalConn interface {
 	net.Conn

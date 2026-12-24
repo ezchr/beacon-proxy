@@ -124,7 +124,7 @@ func (s *Store) Stale(window time.Duration) []Record {
 }
 
 // Forget removes xuid from the store and persists the removal. Call this after actually removing
-// someone as a friend (see cmd/friends/removefriend), not before - Forget only clears this
+// someone as a friend (see tools/friends/removefriend), not before - Forget only clears this
 // store's own bookkeeping, it does not touch the real Xbox Live friendship.
 func (s *Store) Forget(xuid string) {
 	s.lock()

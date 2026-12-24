@@ -32,6 +32,8 @@ type Command struct {
 	Description string
 	Aliases     []string
 	Role        Role
+	// Permission is a permission node players need, such as "queue.skip" (Player.HasPermission).
+	Permission string
 	// Params are its arguments. For a command with more than one form, use Forms.
 	Params []Param
 	Forms  [][]Param
@@ -84,7 +86,7 @@ func (b *Beacon) Command(c Command) error {
 	b.commands[name] = c.Run
 	b.mu.Unlock()
 	err := b.do("proxy.register_command", args{"name": name, "description": c.Description, "aliases": c.Aliases,
-		"role": c.Role, "overloads": forms}, nil)
+		"role": c.Role, "permission": c.Permission, "overloads": forms}, nil)
 	if err != nil {
 		b.mu.Lock()
 		delete(b.commands, name)

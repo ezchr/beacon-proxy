@@ -48,7 +48,7 @@ func TestServerVersions(t *testing.T) {
 
 func TestServerListFitsClientVersion(t *testing.T) {
 	proxy.RegisterProtocol(newerProto{minecraft.DefaultProtocol})
-	p := &serverListProvider{cfg: DirectIPConfig{WorldName: "ZID", MaxPlayers: 30, Protocol: 2259, Version: "1.26.70"}, log: slog.Default()}
+	p := &serverListProvider{cfg: DirectIPConfig{WorldName: "Example", MaxPlayers: 30, Protocol: 2259, Version: "1.26.70"}, log: slog.Default()}
 	for query, want := range map[string]string{
 		"": `"protocol":2259,"version":"1.26.70"`,
 		"?version=1.27.0&protocol=2300&platform=8&id=1": `"protocol":2300,"version":"1.27.0"`,

@@ -20,7 +20,7 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
-// Plugins see and act on every player of the network through here (docs/PLUGINS.md): what happens to
+// Plugins see and act on every player of the network through here (docs/plugins.md): what happens to
 // a player is told or asked with Hooks, and what a plugin does to one is a method of Network below.
 
 // PlayerInfo is a player as plugins see them.
@@ -89,6 +89,8 @@ type Hooks interface {
 	// returns the payload to go on with, false for none.
 	WantsPacket(toClient bool, id uint32) bool
 	Packet(xuid string, toClient bool, id uint32, payload []byte) ([]byte, bool)
+	// ServerMessage is a message from the player's server (pluginmessage.go).
+	ServerMessage(p PlayerInfo, channel string, data []byte)
 	// ServerList may change the entry players see in their server list.
 	ServerList(e ListEntry) ListEntry
 
@@ -114,6 +116,8 @@ type CommandSpec struct {
 	Overloads [][]CommandParam `json:"overloads,omitempty"`
 	// Role is who may use it: "" for everyone, "moderator" (and admins) or "admin".
 	Role string `json:"role,omitempty"`
+	// Permission is a permission node its players need.
+	Permission string `json:"permission,omitempty"`
 }
 
 // CommandParam is a parameter of a CommandSpec.
@@ -156,6 +160,9 @@ func (n *Network) roleOf(xuid, name string) string {
 	}
 	return ""
 }
+
+// Role is a player's role by XUID, online or not.
+func (n *Network) Role(xuid string) string { return n.roleOf(xuid, "") }
 
 func pingMS(xuid string) int {
 	if d, ok := playerPing(xuid); ok {

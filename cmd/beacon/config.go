@@ -67,9 +67,11 @@ type FileConfig struct {
 	// names, settings the chosen mode ignores. Never read from or written to the file.
 	Notes []string `json:"-"`
 
-	// PluginsDir and Plugins are [plugins] in beacon.toml (plugins.go, docs/PLUGINS.md).
+	// PluginsDir and Plugins are [plugins] in beacon.toml (plugins.go, docs/plugins.md).
 	PluginsDir string                    `json:"-"`
 	Plugins    map[string]plugins.Config `json:"-"`
+	// Permissions are the [permissions.<group>] tables.
+	Permissions map[string]plugins.Group `json:"-"`
 
 	// ForwardingSecret signs a Beacon forwarding claim into backend logins (beacon.toml
 	// relay mode); nil leaves logins unsigned.

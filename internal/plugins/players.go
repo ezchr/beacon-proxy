@@ -7,7 +7,7 @@ import (
 )
 
 // Plugin API 2: players a plugin brings onto the network (Delta's Java players), Beacon's
-// commands and chat rules for them, and Beacon's actions on them. See docs/PLUGINS.md.
+// commands and chat rules for them, and Beacon's actions on them. See docs/plugins.md.
 
 // Refusal is an error a Host returns when Beacon refuses a player (banned, closed network, not on
 // a server's allowed list): Message is what the player reads. login.sign and players.join answer

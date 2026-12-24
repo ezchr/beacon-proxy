@@ -14,7 +14,7 @@ import (
 
 // Plugin API 3, events: a plugin subscribes with events.subscribe, and Beacon tells it (a
 // notification) or asks it (a request, whose answer decides) event.<name>. The Manager is the
-// relay's bridge.Hooks. See docs/PLUGINS.md.
+// relay's bridge.Hooks. See docs/plugins.md.
 
 // questions are the events Beacon asks about, and how long it waits for an answer; a plugin that is
 // late is passed over, as if it had nothing to say.
@@ -31,7 +31,7 @@ var questions = map[string]time.Duration{
 }
 
 // told are the events Beacon only tells about.
-var told = []string{"join", "leave", "switch", "config", "login_refused", "reload"}
+var told = []string{"join", "leave", "switch", "config", "login_refused", "reload", "message"}
 
 // commandTimeout is how long a plugin's command may take to answer.
 const commandTimeout = time.Minute
@@ -108,6 +108,7 @@ func (m *Manager) dropConn(c *rpcConn) {
 	m.changeSubs(func(all []connSubs) []connSubs {
 		return slices.DeleteFunc(all, func(s connSubs) bool { return s.c == c })
 	})
+	m.forgetPluginOf(c)
 	m.cmdMu.Lock()
 	n := len(m.commands)
 	m.commands = slices.DeleteFunc(m.commands, func(r registered) bool { return r.c == c })
@@ -242,6 +243,11 @@ func (m *Manager) Reloading() { m.tellAll("reload", fields{}) }
 
 // Login is bridge.Hooks.
 func (m *Manager) Login(p bridge.PlayerInfo) (message string, refused bool) {
+	defer func() {
+		if refused {
+			m.forgetPlayer(p.XUID)
+		}
+	}()
 	m.askVerdict("login", func() any { return fields{"player": p} }, func(v verdict) bool {
 		if v.no() {
 			message, refused = v.text("You can't join right now."), true
@@ -387,7 +393,23 @@ func (m *Manager) Packet(xuid string, toClient bool, id uint32, payload []byte) 
 
 // Joined, Left and Switched are bridge.Hooks.
 func (m *Manager) Joined(p bridge.PlayerInfo) { m.tellAll("join", fields{"player": p}) }
-func (m *Manager) Left(p bridge.PlayerInfo)   { m.tellAll("leave", fields{"player": p}) }
+func (m *Manager) Left(p bridge.PlayerInfo) {
+	m.tellAll("leave", fields{"player": p})
+	if n := m.network(); n != nil {
+		for _, q := range n.PlayerInfos() {
+			if q.XUID == p.XUID {
+				return // they joined again before their old connection ended
+			}
+		}
+	}
+	m.forgetPlayer(p.XUID)
+}
+
+// ServerMessage is bridge.Hooks.
+func (m *Manager) ServerMessage(p bridge.PlayerInfo, channel string, data []byte) {
+	m.tellAll("message", fields{"player": p, "channel": channel, "data": data})
+}
+
 func (m *Manager) Switched(p bridge.PlayerInfo, from string) {
 	m.tellAll("switch", fields{"player": p, "from": from})
 }
@@ -401,7 +423,11 @@ type registered struct {
 
 func (r registered) names() []string { return append([]string{r.spec.Name}, r.spec.Aliases...) }
 
-func (r registered) allows(role string) bool {
+func (r registered) allows(q bridge.PlayerInfo) bool {
+	role := q.Role
+	if !r.p.m.Allowed(q.XUID, role, r.spec.Permission) {
+		return false
+	}
 	switch r.spec.Role {
 	case "admin":
 		return role == "admin"
@@ -493,7 +519,7 @@ func (m *Manager) Commands(p bridge.PlayerInfo) []bridge.CommandSpec {
 	defer m.cmdMu.Unlock()
 	var out []bridge.CommandSpec
 	for _, r := range m.commands {
-		if r.allows(p.Role) {
+		if r.allows(p) {
 			out = append(out, r.spec)
 		}
 	}
@@ -507,7 +533,7 @@ func (m *Manager) RunCommand(p bridge.PlayerInfo, line string, say func(string))
 	label = strings.ToLower(label)
 	m.cmdMu.Lock()
 	i := slices.IndexFunc(m.commands, func(r registered) bool { return slices.Contains(r.names(), label) })
-	if i < 0 || !m.commands[i].allows(p.Role) {
+	if i < 0 || !m.commands[i].allows(p) {
 		m.cmdMu.Unlock()
 		return false
 	}

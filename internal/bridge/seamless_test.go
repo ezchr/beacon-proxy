@@ -324,7 +324,7 @@ func TestSeamlessMissingGroundFallsBack(t *testing.T) {
 
 func TestClearedColumnsUseDimensionHeight(t *testing.T) {
 	for dim, sections := range map[int32]int{0: 24, 1: 8, 2: 16} {
-		pk := clearedColumn([2]int32{-7, 9}, dim)
+		pk := EmptyColumn([2]int32{-7, 9}, dim)
 		if len(pk.RawPayload) != sections*2+1 || pk.RawPayload[len(pk.RawPayload)-1] != 0 {
 			t.Fatal("invalid biome-only cleared column")
 		}

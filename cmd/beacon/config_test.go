@@ -44,7 +44,7 @@ func TestServerAddressUsedForEveryTransport(t *testing.T) {
 }
 
 func TestOldKeysStillWork(t *testing.T) {
-	// The live ZID config before server_address existed.
+	// A config from before server_address existed.
 	cfg := loadFrom(t, `{"backend_transport":"nethernet-norelay","geyser_address":"127.0.0.1:19142",
 		"nethernet_backend_address":"http://127.0.0.1:19134"}`)
 	if cfg.ServerAddress != "http://127.0.0.1:19134" || cfg.NetherNetBackendAddress != "http://127.0.0.1:19134" {

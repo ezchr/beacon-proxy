@@ -281,6 +281,19 @@ var contentFiles = map[uint32]string{
 	packet.IDResourcePackStack:         "resource_pack_stack.bin",
 }
 
+// savedContent is what the server sent in an earlier run. A server added while Beacon runs needs it
+// too: record leaves out what is on disk already, so it would never get into memory.
+func (n *Network) savedContent(server string) *serverContent {
+	c := &serverContent{}
+	for id, file := range contentFiles {
+		if b, err := os.ReadFile(filepath.Join(n.Dir, server, file)); err == nil {
+			c.set(id, b)
+		}
+	}
+	n.shareContent(c)
+	return c
+}
+
 // Init loads the cache. Call once before serving.
 func (n *Network) Init() error {
 	if n.Log == nil {
@@ -298,15 +311,7 @@ func (n *Network) Init() error {
 		return err
 	}
 	for _, s := range n.Servers {
-		c := &serverContent{}
-		for id, file := range contentFiles {
-			b, err := os.ReadFile(filepath.Join(n.Dir, s.Name, file))
-			if err != nil {
-				continue
-			}
-			c.set(id, b)
-		}
-		n.shareContent(c)
+		c := n.savedContent(s.Name)
 		n.content[s.Name] = c
 	}
 	entries, _ := os.ReadDir(filepath.Join(n.Dir, "packs"))
@@ -456,7 +461,7 @@ func (n *Network) Reload(servers []ServerConfig, try []string, forced map[string
 		n.mu.Lock()
 		_, known := n.content[s.Name]
 		if !known {
-			n.content[s.Name] = &serverContent{}
+			n.content[s.Name] = n.savedContent(s.Name)
 			n.contentGen++
 		}
 		n.mu.Unlock()
@@ -834,6 +839,15 @@ type unionKey struct {
 	conf *liveConfig
 }
 
+// Learned reports whether Beacon has read a server's content (blocks, items), which it needs before
+// players can join it.
+func (n *Network) Learned(server string) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	c := n.content[server]
+	return c != nil && c.StartGame != nil
+}
+
 // cachedUnion is a built union with what it was built from.
 type cachedUnion struct {
 	key unionKey
@@ -1048,7 +1062,7 @@ func (n *Network) makeUnion(variant string) (*union, error) {
 		}
 	}
 	if len(u.missing) == len(n.conf().servers) {
-		return nil, errors.New("no server has been joined yet: run backendprobe on each server once")
+		return nil, errors.New("Beacon has not reached any of its servers yet: check that they run and try again in a few seconds")
 	}
 	u.packStack.TexturePackRequired = disablePlayerPacks
 	u.packStack.Experiments = u.exps
@@ -1616,7 +1630,7 @@ type Player struct {
 	XUID, Name, Server, World string
 	// Plugin is the plugin that brought the player in (pluginplayers.go), "" for the relay's.
 	Plugin string
-	// Local: the relay serves them, a plugin brought them in (inprocess.go).
+	// Local: the relay serves them, a plugin brought them in from another game (inprocess.go).
 	Local bool
 }
 
@@ -1628,7 +1642,7 @@ func (n *Network) Players() []Player {
 	var out []Player
 	n.sessions.Range(func(k, v any) bool {
 		s := v.(*switchSession)
-		out = append(out, Player{XUID: k.(string), Name: s.id.DisplayName, Server: s.serverName(), World: s.cfg.World, Local: s.java != nil})
+		out = append(out, Player{XUID: k.(string), Name: s.id.DisplayName, Server: s.serverName(), World: s.cfg.World, Local: s.java != nil && s.java.Edition != "bedrock"})
 		for _, g := range s.ptPlayers() { // split-screen players the server logs in itself
 			out = append(out, Player{XUID: g.XUID, Name: g.DisplayName, Server: s.serverName(), World: s.cfg.World})
 		}

@@ -1,9 +1,10 @@
-// Package bridge - pingserver.go exposes each connected player's real end-to-end round-trip
-// time over a tiny loopback-only HTTP API, so the Folia-side PingDisplay plugin can show a
-// Bedrock player's actual latency instead of Geyser's own Player#getPing(), which for a
-// relayed/Floodgate player only measures the local loopback hop between Beacon and the
-// backend, not anything the player's real device experiences.
+// Package bridge is the relay: it takes players in from the Friends tab and by IP, connects them to
+// your servers and moves them between those. network.go has the servers, switchsession.go one player's
+// connection, transfer.go a move, commands.go Beacon's commands, plughooks.go what plugins get.
 package bridge
+
+// pingserver.go: each player's round trip, for the control port's /ping. A server itself only sees the
+// hop between Beacon and it.
 
 import (
 	"encoding/json"
