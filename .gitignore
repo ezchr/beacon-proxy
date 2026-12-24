@@ -3,3 +3,4 @@
 internal/bridge/toolcheck.go
 internal/bridge/toolcheck_test.go
 debug/
+playercount/

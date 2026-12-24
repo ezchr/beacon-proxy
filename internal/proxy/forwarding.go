@@ -18,7 +18,7 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
 )
 
-// Beacon forwarding (see package forwarding and the forwarding package): in relay mode Beacon adds a
+// Beacon forwarding (see package forwarding): in relay mode Beacon adds a
 // signed claim to the client data of each backend login, so the backend can tell the login really
 // came from Beacon.
 
