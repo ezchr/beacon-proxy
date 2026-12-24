@@ -39,9 +39,9 @@ var defaultTOMLTemplate string
 
 // tomlConfig mirrors beacon.toml.
 type tomlConfig struct {
-	ConfigVersion        string              `toml:"config-version"`
-	Mode                 string              `toml:"mode"`
-	Bind                 string              `toml:"bind"`
+	ConfigVersion string `toml:"config-version"`
+	Mode          string `toml:"mode"`
+	Bind          string `toml:"bind"`
 	// TrustSkins shows everyone's custom skin to players who only allow trusted skins (on unless false).
 	TrustSkins           *bool               `toml:"trust-skins"`
 	PingPassthrough      string              `toml:"ping-passthrough"`
@@ -57,6 +57,9 @@ type tomlConfig struct {
 	// Servers holds "name = address" pairs, "name = { address = ..., transport = ... }" tables and
 	// the "try" list, like Velocity's [servers].
 	Servers map[string]any `toml:"servers"`
+
+	// Plugins is [plugins]: dir, and a [plugins.<name>] table per plugin (plugins.go).
+	Plugins map[string]any `toml:"plugins"`
 
 	Broadcast struct {
 		HostName       string   `toml:"host-name"`
@@ -258,6 +261,10 @@ func (t tomlConfig) fileConfig() (FileConfig, error) {
 		cfg.FakePlayerDrift = &PlayerDriftConfig{Min: d.Min, Max: d.Max, MaxStep: d.MaxStep}
 	}
 
+	if cfg.PluginsDir, cfg.Plugins, err = t.pluginsConfig(); err != nil {
+		return FileConfig{}, err
+	}
+
 	mode := strings.ToLower(strings.TrimSpace(t.Mode))
 	servers, try, err := t.parseServers()
 	if err != nil {
@@ -379,6 +386,19 @@ func (t tomlConfig) parseServers() ([]bridge.ServerConfig, []string, error) {
 				s.ClientSideGeneration = g
 			default:
 				return nil, nil, fmt.Errorf("server %s: client-side-generation: use true or false", name)
+			}
+			if j, ok := v["java-native"].(bool); ok && j {
+				s.JavaNative = true
+			}
+			switch a := v["java-address"].(type) {
+			case nil:
+			case string:
+				if _, _, err := net.SplitHostPort(a); err != nil {
+					return nil, nil, fmt.Errorf("server %s: java-address: use host:port", name)
+				}
+				s.JavaAddress = a
+			default:
+				return nil, nil, fmt.Errorf("server %s: java-address: use \"host:port\"", name)
 			}
 			if e, ok := v["encryption"].(bool); ok && !e {
 				s.NoEncryption = true

@@ -266,13 +266,15 @@ func (s *switchSession) newGuest(sub byte, request []byte) (*switchSession, func
 		log = s.log
 	}
 	log = log.With("player", gid.DisplayName, "host", s.id.DisplayName, "sub", sub)
-	unchecked := true
-	if Checks != nil {
-		var kick string
-		unchecked, kick = Checks.Login(gid, cd, s.conn.RemoteAddr(), !s.cfg.DirectIP, log)
-		if kick != "" {
-			return fail(kick)
+	if h := pluginHooks(); h != nil {
+		if msg, refused := h.Login(loginInfo(n, s.cfg, s.client, gid, s.conn, s.java)); refused {
+			return fail(msg)
 		}
+	}
+	details := newLoginDetails(n, s.cfg, gid, cd, nil, s.proto, s.conn, s.java)
+	details.Player.SplitScreen = true
+	if msg, refused := checkLogin(details); refused {
+		return fail(msg)
 	}
 	cd.ThirdPartyName = gid.DisplayName
 	if cd.PlayFabID == "" {
@@ -283,7 +285,7 @@ func (s *switchSession) newGuest(sub byte, request []byte) (*switchSession, func
 		packGen: s.packGen,
 		n:       n, cfg: s.cfg, log: log, client: s.client, conn: s.conn, id: gid, cd: cd, proto: s.proto,
 		pool: s.pool, ctx: ctx, cancel: cancel,
-		chunkRadius: 16, maxRadius: 16, unchecked: unchecked,
+		chunkRadius: 16, maxRadius: 16, loginDetails: details,
 		entities: map[int64]bool{}, players: map[uuid.UUID]bool{}, bossBars: map[int64]bool{}, waypoints: map[uuid.UUID]bool{},
 		objectives: map[string]bool{}, scores: map[int64]protocol.ScoreboardEntry{}, links: map[int64]int64{},
 		containers: map[byte]byte{}, hiddenHud: map[int32]bool{},
@@ -316,6 +318,8 @@ func (g *switchSession) runGuest() {
 	if g.cfg.OnJoin != nil {
 		g.cfg.OnJoin(g.id.XUID, g.id.DisplayName)
 	}
+	g.announceJoin()
+	defer g.announceLeave()
 	go g.readClient()
 	<-g.ctx.Done()
 	if cause := context.Cause(g.ctx); cause != nil && !errors.Is(cause, context.Canceled) {

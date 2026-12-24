@@ -430,6 +430,8 @@ func (n *Network) findTarget(name string) (modTarget, bool) {
 		if v, ok := n.sessions.Load(p.XUID); ok {
 			t.online = v.(*switchSession)
 			t.ip = t.online.remoteIP()
+		} else if pp, ok := pluginPlayer(p.XUID); ok {
+			t.ip = hostOf(pp.Address)
 		}
 		return t, true
 	}
@@ -566,7 +568,7 @@ func (s *switchSession) mutedCommand(line string) bool {
 // handleModeration runs a moderation command of an admin and reports whether it was one.
 func (s *switchSession) handleModeration(line string) bool {
 	f := splitCommand(line)
-	if len(f) == 0 || moderationOff.Load() || (s.reply == nil && !s.isAdmin() && !s.moderator()) {
+	if len(f) == 0 || moderationOff.Load() || (s.player() && !s.isAdmin() && !s.moderator()) {
 		return false
 	}
 	name, args := strings.ToLower(f[0]), f[1:]
@@ -650,7 +652,7 @@ func (s *switchSession) punish(kind, who string, args []string) bool {
 		s.message("<yellow>Beacon doesn't know %s, so this only goes to your server. For an Xbox player who never joined, use xbox:%s.</yellow>", who, who)
 		return false
 	}
-	if s.reply == nil && s.n.IsAdmin(t.xuid, t.name) { // the console may
+	if s.player() && s.n.IsAdmin(t.xuid, t.name) { // the console may
 		s.message("<red>%s is an admin.</red>", t.name)
 		return true
 	}
@@ -678,12 +680,16 @@ func (s *switchSession) punish(kind, who string, args []string) bool {
 	if kind == "ban" {
 		if t.online != nil {
 			t.online.disconnect(banMessage(e, now))
+		} else if _, on := pluginPlayer(t.xuid); on {
+			pluginKick(t.xuid, banMessage(e, now))
 		}
 		s.message("<green>Banned %s (%s).</green>", t.name, e.left(now))
 		return true
 	}
 	if t.online != nil {
 		t.online.message("<red>You were muted (%s).</red>", e.left(now))
+	} else if _, on := pluginPlayer(t.xuid); on {
+		pluginMessage(t.xuid, "<red>You were muted (%s).</red>", e.left(now))
 	}
 	s.message("<green>Muted %s (%s).</green>", t.name, e.left(now))
 	return true
@@ -710,6 +716,8 @@ func (s *switchSession) pardon(kind, who string) bool {
 	}
 	if v, ok := s.n.sessions.Load(t); ok && kind == "unmute" {
 		v.(*switchSession).message("<green>You can talk again.</green>")
+	} else if _, on := pluginPlayer(t); on && kind == "unmute" {
+		pluginMessage(t, "<green>You can talk again.</green>")
 	}
 	s.message("<green>%s is no longer %s.</green>", who, verb)
 	return true

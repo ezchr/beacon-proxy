@@ -39,8 +39,15 @@ func noteJavaPings(players []JavaPlayer) {
 	}
 }
 
-// javaPlayersOn are the Java players reported lately.
-func javaPlayersOn() []javaOnline {
+// javaPlayersOn are the Java players reported lately, less the ones who are in Players already:
+// Delta's Java players come through the Java proxy too, so it reports them as well.
+func (n *Network) javaPlayersOn() []javaOnline {
+	have := map[string]bool{}
+	for _, p := range n.Players() {
+		if p.java() {
+			have[strings.ToLower(p.Name)] = true
+		}
+	}
 	javaPingsMu.Lock()
 	defer javaPingsMu.Unlock()
 	var out []javaOnline
@@ -68,7 +75,7 @@ func (n *Network) pingEntries() []pingEntry {
 		d, ok := playerPing(p.XUID)
 		out = append(out, pingEntry{p.Name, d, ok})
 	}
-	for _, j := range javaPlayersOn() {
+	for _, j := range n.javaPlayersOn() {
 		out = append(out, pingEntry{j.name, time.Duration(j.ms) * time.Millisecond, j.ms >= 0})
 	}
 	slices.SortFunc(out, func(a, b pingEntry) int { return strings.Compare(strings.ToLower(a.name), strings.ToLower(b.name)) })
@@ -81,7 +88,7 @@ func (n *Network) findPingEntry(name string) (pingEntry, bool) {
 		d, ok := playerPing(p.XUID)
 		return pingEntry{p.Name, d, ok}, true
 	}
-	for _, j := range javaPlayersOn() {
+	for _, j := range n.javaPlayersOn() {
 		if strings.EqualFold(j.name, name) {
 			return pingEntry{j.name, time.Duration(j.ms) * time.Millisecond, j.ms >= 0}, true
 		}
@@ -115,7 +122,7 @@ func (n *Network) onlineNames() []string {
 	for _, p := range n.Players() {
 		add(p.Name)
 	}
-	for _, j := range javaPlayersOn() {
+	for _, j := range n.javaPlayersOn() {
 		add(j.name)
 	}
 	slices.SortFunc(out, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })

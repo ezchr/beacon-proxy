@@ -38,6 +38,8 @@ ping-passthrough = "off"
 # survival = { address = "127.0.0.1:19134", forwarding = "endstone", resource-packs = "on-join", hold = "90s" }
 #   forwarding      how it learns the player's XUID: left out (Beacon signs it) | "endstone" (Endstone 0.12+)
 #   resource-packs  true: downloaded on joining the network | false: never sent | "on-join": downloaded on joining that server
+#   java-native        true: the server takes Java players itself; Java plugins (Delta) skip it
+#   java-address       "host:port" Java players reach a java-native server at: plugins transfer them there
 #   keep-player-packs  true: players' own global resource packs stay on, under this server's packs (the
 #                   download stays required if the server requires it); everywhere for a server whose packs
 #                   everyone gets, on the joins for it for an "on-join" server
@@ -125,6 +127,9 @@ only-allowed = true
 inviter = {{q .Inviter}}
 {{- end}}
 {{- end}}
+
+# Programs in the plugins folder (e.g. Delta for Java players): [plugins.<name>] settings, see docs/PLUGINS.md.
+# [plugins.delta]
 
 [advanced]
 # Switch between servers in the same dimension using a brief fade instead of a dimension screen.

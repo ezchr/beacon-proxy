@@ -111,7 +111,7 @@ func seamlessFade() *packet.CameraInstruction {
 // compatibility/palette checks and the new link's entity/item rewrite are ready.
 func (s *switchSession) moveSeamlesslyLocked(l, old *link, server ServerConfig, start time.Time, answered time.Duration, held bool) bool {
 	sg := l.startGame
-	t := &transfer{start: start, answered: answered, l: l, target: sg.Dimension,
+	t := &transfer{from: nameOf(old), start: start, answered: answered, l: l, target: sg.Dimension,
 		spawn: sg.PlayerPosition, rot: mgl32.Vec2{sg.Pitch, sg.Yaw}, wired: true,
 		seamless: true, spawnReady: make(chan struct{}), groundColumns: map[[2]int32]bool{}}
 	var clear []packet.Packet

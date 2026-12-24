@@ -200,6 +200,8 @@ func (s *httpSignalingServer) handleOffer(w http.ResponseWriter, req *http.Reque
 		writeText(w, http.StatusTooManyRequests, "Too many requests")
 		return
 	}
+	// The Host the player's client asked for, for plugins that check logins.
+	rememberJoinHost(networkID, req.Host)
 
 	req.Body = http.MaxBytesReader(w, req.Body, maxSDPBodySize)
 	offer, err := io.ReadAll(req.Body)

@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/df-mc/go-nethernet"
-	"github.com/ezchr/beacon-proxy/internal/anticheat"
 	"github.com/ezchr/beacon-proxy/internal/proxy"
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/google/uuid"
@@ -65,6 +64,9 @@ type switchSession struct {
 	limited bool
 	// keepTags keeps the colour tags in what a stand-in session says (the Java proxy shows them).
 	keepTags bool
+	// pp, on a stand-in session (reply), is the plugin player it runs commands for, as that player
+	// with their permissions (pluginplayers.go).
+	pp *PluginPlayer
 	// rejoining is set once the player is being sent to join again (record).
 	rejoining atomic.Bool
 
@@ -75,11 +77,25 @@ type switchSession struct {
 	mu sync.Mutex
 	// What the client was given at its join, fixed for the whole connection.
 	clientRID uint64
-	// ac is the player's anticheat state, nil while it is off (see package anticheat).
-	ac        *anticheat.Player
-	clientUID int64
-	palette   *blockPalette
-	itemIDs   map[string]int32 // the client's item numbering (the union's)
+	// insp is what plugins that inspect players see of this one (inspect.go); nil without plugins.
+	insp *inspect
+	// loginDetails is what the plugins were told about the login.
+	loginDetails LoginDetails
+	// java is who a local connection is for (inprocess.go: a plugin's player), nil for Bedrock players.
+	java *LocalPlayer
+	// joined is when the player was let in, and announced (plughooks.go) whether plugins were told.
+	joined    time.Time
+	announced bool
+	// commandList is the last command list the player's server sent, as it sent it (s.mu): the
+	// plugins' commands are put in again when they change (plughooks.go).
+	commandList []byte
+	// The session's start, for plugins that inspect it: the first packet after the login and the
+	// client's ClientCacheStatus (packScreen).
+	startSeen, cacheSeen, cacheOn bool
+	startFirst                    uint32
+	clientUID                     int64
+	palette                       *blockPalette
+	itemIDs                       map[string]int32 // the client's item numbering (the union's)
 	// The backend the player is on and the one they are being moved to.
 	cur      *link
 	transfer *transfer
@@ -119,12 +135,8 @@ type switchSession struct {
 	subw        subWatch
 	chunkRadius int32
 	maxRadius   uint8
-	// unchecked: left out of the build's player checks (checks.go). radiusSeen: the client has asked
-	// for a view distance before.
-	unchecked bool
 	// packets counts the client's packets for the packet rate limit (limits.go); readClient only.
-	packets    packetMeter
-	radiusSeen bool
+	packets packetMeter
 	// scrub: not an admin of the relay, so command block and NPC commands are blanked on the way
 	// to the client (opfilter.go).
 	scrub bool
@@ -250,16 +262,27 @@ func handleNetwork(ctx context.Context, conn backendConn, isNetherNet bool, cfg 
 	log = log.With("player", id.DisplayName)
 	log.Info("player authenticated via xbox live", "xuid", id.XUID, "serverAddress", client.ClientData().ServerAddress)
 	logLoginSize(log, client.RawLoginPacket(), client.ClientData())
-	if !worldNonceOK(cfg, id.XUID, id.DisplayName, client.ClientData(), conn.RemoteAddr().String(), log) {
+	java := javaPlayerOf(conn) // a local player (inprocess.go)
+	// Plugins look at every login first, other plugins' players included.
+	details := newLoginDetails(n, cfg, id, client.ClientData(), client.RawLoginPacket(), client.Protocol(), conn, java)
+	if msg, refused := checkLogin(details); refused {
+		log.Info("join refused by a plugin's login check", "message", msg)
+		refuseClient(client, msg)
+		return
+	}
+	if java == nil && !worldNonceOK(cfg, id.XUID, id.DisplayName, client.ClientData(), conn.RemoteAddr().String(), log) {
+		loginRefused(details, "world nonce refused")
 		_ = client.WritePacket(&packet.Disconnect{Message: nonceRefusal})
 		time.Sleep(time.Second)
 		return
 	}
-	if !libraryLoginOK(id, client.ClientData(), conn.RemoteAddr(), !cfg.DirectIP, log) {
+	if java == nil && !libraryLoginOK(id, client.ClientData(), conn.RemoteAddr(), !cfg.DirectIP, log) {
+		loginRefused(details, "a client library's default login")
 		_ = client.WritePacket(&packet.Disconnect{Message: libraryRefusal})
 		time.Sleep(time.Second)
 		return
 	}
+
 	if msg, closed := Closed(); closed && !n.isStaff(id.XUID, id.DisplayName) {
 		log.Info("join refused: the network is closed")
 		_ = client.WritePacket(&packet.Disconnect{Message: msg})
@@ -271,14 +294,14 @@ func handleNetwork(ctx context.Context, conn backendConn, isNetherNet bool, cfg 
 		if _, _, addr, _ := dcVerdict(conn.RemoteAddr()); addr != nil {
 			ip = addr.String()
 		}
-		if msg, banned := n.refuseLogin(id.XUID, id.DisplayName, ip); banned {
+		if msg, banned := n.refuseLogin(id.XUID, id.DisplayName, ip); banned && !(java != nil && java.JavaProxied) {
 			log.Info("join refused: banned", "xuid", id.XUID)
 			_ = client.WritePacket(&packet.Disconnect{Message: msg})
 			time.Sleep(time.Second)
 			return
 		}
 	}
-	if blocked, verdict, ip, kind := dcVerdict(conn.RemoteAddr()); true {
+	if blocked, verdict, ip, kind := dcVerdict(conn.RemoteAddr()); java == nil {
 		cd := client.ClientData()
 		logJoin(fmt.Sprintf("%s bedrock name=%s xuid=%s ip=%s route=%s device=%d version=%s title=%s %s",
 			time.Now().UTC().Format(time.RFC3339), id.DisplayName, id.XUID, ip, kind, int(cd.DeviceOS), cd.GameVersion, id.TitleID, verdict))
@@ -288,18 +311,19 @@ func handleNetwork(ctx context.Context, conn backendConn, isNetherNet bool, cfg 
 		}
 		if blocked {
 			log.Warn("datacenter join turned away", "ip", ip, "verdict", verdict)
+			loginRefused(details, "datacenter address")
 			_ = client.WritePacket(&packet.Disconnect{Message: dcBlockMessage})
 			time.Sleep(time.Second)
 			return
 		}
 	}
-	if _, _, ip, _ := dcVerdict(conn.RemoteAddr()); ip != nil && loginTooSoon(ip.String()) {
+	if _, _, ip, _ := dcVerdict(conn.RemoteAddr()); ip != nil && java == nil && loginTooSoon(ip.String()) {
 		log.Info("join refused: login rate limit", "ip", ip)
 		_ = client.WritePacket(&packet.Disconnect{Message: loginTooFastMessage})
 		time.Sleep(time.Second)
 		return
 	}
-	if _, _, ip, _ := dcVerdict(conn.RemoteAddr()); ip != nil {
+	if _, _, ip, _ := dcVerdict(conn.RemoteAddr()); ip != nil && java == nil {
 		release, ok := holdSession(ip.String(), id.XUID)
 		if !ok {
 			log.Info("join refused: sessions per IP", "ip", ip)
@@ -309,6 +333,14 @@ func handleNetwork(ctx context.Context, conn backendConn, isNetherNet bool, cfg 
 		}
 		defer release()
 	}
+	if h := pluginHooks(); h != nil {
+		if msg, refused := h.Login(loginInfo(n, cfg, client, id, conn, java)); refused {
+			log.Info("join refused by a plugin", "message", msg)
+			_ = client.WritePacket(&packet.Disconnect{Message: msg})
+			time.Sleep(time.Second)
+			return
+		}
+	}
 	// The network's player count (onlinecount.go), and the cap (max-players, playercap.go).
 	if !takeSlot(n.IsAdmin(id.XUID, id.DisplayName)) {
 		log.Info("join refused: full", "cap", playerCap.Load())
@@ -316,21 +348,14 @@ func handleNetwork(ctx context.Context, conn backendConn, isNetherNet bool, cfg 
 		time.Sleep(time.Second)
 		return
 	}
-	defer noteBedrock(-1)
+	if countedByJavaProxy(java) {
+		noteBedrock(-1)
+	} else {
+		defer noteBedrock(-1)
+	}
 	if cfg.WorldPlayers != nil {
 		cfg.WorldPlayers.Add(1)
 		defer cfg.WorldPlayers.Add(-1)
-	}
-	// The build's own player checks, if it has any (checks.go).
-	unchecked := true
-	if Checks != nil {
-		var kick string
-		unchecked, kick = Checks.Login(id, client.ClientData(), conn.RemoteAddr(), !cfg.DirectIP, log)
-		if kick != "" {
-			_ = client.WritePacket(&packet.Disconnect{Message: kick})
-			time.Sleep(time.Second)
-			return
-		}
 	}
 	// The servers only get the relay's re-signed login, which GeyserMC's skin API refuses.
 	uploadSkin(client.RawLoginPacket(), baseLog)
@@ -352,10 +377,10 @@ func handleNetwork(ctx context.Context, conn backendConn, isNetherNet bool, cfg 
 		packGen: n.packGen.Load(),
 		n:       n, cfg: cfg, log: log, client: client, conn: conn, id: id, cd: cd, proto: client.Protocol(),
 		pool: client.Pool(), ctx: sctx, cancel: cancel,
-		chunkRadius: 16, maxRadius: 16, unchecked: unchecked,
+		chunkRadius: 16, maxRadius: 16, loginDetails: details,
 		entities: map[int64]bool{}, players: map[uuid.UUID]bool{}, bossBars: map[int64]bool{}, waypoints: map[uuid.UUID]bool{},
 		objectives: map[string]bool{}, scores: map[int64]protocol.ScoreboardEntry{}, links: map[int64]int64{},
-		containers: map[byte]byte{}, hiddenHud: map[int32]bool{},
+		containers: map[byte]byte{}, hiddenHud: map[int32]bool{}, java: java,
 	}
 	s.scrub = !s.isAdmin()
 	if old, ok := n.sessions.Swap(id.XUID, s); ok {
@@ -372,19 +397,12 @@ func handleNetwork(ctx context.Context, conn backendConn, isNetherNet bool, cfg 
 	if cfg.OnJoin != nil {
 		cfg.OnJoin(id.XUID, id.DisplayName)
 	}
-	if p := anticheat.New(acConn{s}, s.id, s.cd, s.log); p != nil {
-		p.SelfRID = s.clientRID
-		p.Datacenter = dcListed(s.conn.RemoteAddr())
-		s.mu.Lock()
-		if s.cur != nil && s.cur.startGame != nil {
-			p.GameMode = s.cur.startGame.PlayerGameMode // the StartGame went out before p existed
-		}
-		s.mu.Unlock()
-		p.Login(client.RawLoginPacket())
-		s.mu.Lock()
-		s.ac = p
-		s.mu.Unlock()
-	}
+	s.announceJoin()
+	defer s.announceLeave()
+	in := startInspection(s)
+	s.mu.Lock()
+	s.insp = in
+	s.mu.Unlock()
 	go s.readClient()
 	<-sctx.Done()
 	if cause := context.Cause(sctx); cause != nil && !errors.Is(cause, context.Canceled) {
@@ -397,9 +415,16 @@ func handleNetwork(ctx context.Context, conn backendConn, isNetherNet bool, cfg 
 		cur.close()
 	}
 	s.ptForgetAll()
+	s.insp.end()
 }
 
 func (s *switchSession) serverName() string {
+	if s.pp != nil {
+		if p, ok := pluginPlayer(s.pp.XUID); ok {
+			return p.Server
+		}
+		return s.pp.Server
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.cur == nil {
@@ -517,6 +542,10 @@ func (s *switchSession) disconnect(msg string) {
 // message sends the player a system chat line.
 func (s *switchSession) message(format string, a ...any) {
 	if s.reply != nil {
+		if s.pp != nil {
+			s.reply(text.Colourf(format, a...))
+			return
+		}
 		if s.keepTags {
 			s.reply(fmt.Sprintf(format, a...))
 			return
@@ -537,7 +566,9 @@ func (s *switchSession) join() error {
 	if s.startServer != "" {
 		first = s.startServer // a split-screen player joins its host's server
 	}
+	rejoined := false
 	if back := s.n.takeRejoin(s.id.XUID); back != "" {
+		rejoined = true
 		first = back // joining again for new packs: back to the server they were moving to
 	}
 	all := s.n.withFirstServer(s.n.joinOrder(s.proto, s.cd.ServerAddress), first, s.proto)
@@ -546,6 +577,12 @@ func (s *switchSession) join() error {
 		return errors.New(OnlyAllowedMessage)
 	}
 	order := allowedServers(all, s.id.XUID) // a closed server (allowed) is left out for the others
+	if s.java != nil {
+		order = withoutJavaNative(order, s.java.Server) // Java players reach those with a Java transfer
+	}
+	if s.startServer == "" && !rejoined && len(order) > 0 {
+		order = s.pluginFirstServer(order) // a plugin may pick another (plughooks.go)
+	}
 	s.log.Info("network: join order", "first", first, "order", serverNames(order))
 	if len(order) == 0 {
 		if len(all) > 0 {
@@ -696,6 +733,9 @@ func (s *switchSession) packScreen(u *union) error {
 			if err != nil {
 				return err
 			}
+			if !s.startSeen { // the first packet after the login, for the login check
+				s.startSeen, s.startFirst = true, id
+			}
 			switch id {
 			case packet.IDResourcePackClientResponse:
 				var pk packet.ResourcePackClientResponse
@@ -752,6 +792,10 @@ func (s *switchSession) packScreen(u *union) error {
 				s.sendClient(&packet.ResourcePackChunkData{UUID: pk.UUID, ChunkIndex: uint32(pk.ChunkIndex), DataOffset: uint64(off), Data: data})
 			case packet.IDClientCacheStatus:
 				// Backends are always told the client has no blob cache (see openLink).
+				var pk packet.ClientCacheStatus
+				if decodeInto(&pk, payload) == nil && !s.cacheSeen {
+					s.cacheSeen, s.cacheOn = true, pk.Enabled
+				}
 			}
 		}
 	}
@@ -931,6 +975,9 @@ func (s *switchSession) readBackend(l *link, first bool) {
 					l.op = op
 				}
 			case packet.IDAvailableCommands:
+				s.mu.Lock()
+				s.commandList = bytes.Clone(raw)
+				s.mu.Unlock()
 				raw = s.injectCommands(raw, payload)
 			}
 			rw, err := l.rw.rewrite(raw, true, s.pool)
@@ -940,6 +987,11 @@ func (s *switchSession) readBackend(l *link, first bool) {
 			}
 			if (id == packet.IDPlayerList || id == packet.IDPlayerSkin) && TrustSkins.Load() {
 				rw = trustSkins(rw)
+			}
+			if h := pluginHooks(); h != nil && h.WantsPacket(true, id) {
+				if rw = s.pluginPacket(h, true, rw); rw == nil {
+					continue
+				}
 			}
 			out = append(out, rw)
 		}
@@ -999,11 +1051,7 @@ func (s *switchSession) forwardHeld(l *link, pks [][]byte) bool {
 	if len(pks) == 0 {
 		return true
 	}
-	if s.ac != nil {
-		for _, pk := range s.ac.ServerBatch(l.server.Name, pks) {
-			pks = append(pks, encodePacket(pk))
-		}
-	}
+	pks = s.insp.batch(l.server.Name, pks)
 	if err := s.writeClient(pks...); err != nil {
 		s.cancel(fmt.Errorf("write to client: %w", err))
 		return false
@@ -1044,7 +1092,18 @@ func (s *switchSession) backendGone(l *link) {
 // server list: the player goes to the first other server (the default one first), for example
 // while their server restarts. Only with none left are they disconnected.
 func (s *switchSession) moveAway(from, reason string) {
-	s.moveAwayTo(from, reason, s.moveAwayOrder(from), false)
+	order := s.moveAwayOrder(from)
+	if h := pluginHooks(); h != nil {
+		server, disconnect := h.Kicked(s.playerInfo(), from, reason, serverNames(order))
+		if disconnect != "" {
+			s.disconnect(disconnect)
+			return
+		}
+		if to := s.n.server(server); to != nil && !strings.EqualFold(to.Name, from) {
+			order = append([]ServerConfig{*to}, withoutServer(order, to.Name)...)
+		}
+	}
+	s.moveAwayTo(from, reason, order, false)
 }
 
 // moveAwayTo is moveAway over the servers left to try; again: one before them could not be reached.
@@ -1150,6 +1209,14 @@ func (s *switchSession) readClient() {
 			}
 			sub := clientSubClient(raw)
 			s.debugPacket("client", headerValue(raw), id, payload)
+			if h := pluginHooks(); h != nil && sub == clientSubOf(s) && h.WantsPacket(false, id) {
+				if raw = s.pluginPacket(h, false, raw); raw == nil {
+					continue
+				}
+				if _, payload, err = splitPacket(raw); err != nil {
+					continue
+				}
+			}
 			if sub != 0 && s.host == nil { // only passed-through guests' packets are left here
 				if held || (t != nil && t.l != cur) {
 					continue
@@ -1162,8 +1229,8 @@ func (s *switchSession) readClient() {
 			if t != nil && t.screenless() && !t.released.Load() && (id == packet.IDPlayerAuthInput || id == packet.IDMovePlayer) {
 				continue // do not feed old-world movement to the new backend
 			}
-			if s.ac != nil && !s.ac.ClientPacket(id, payload) {
-				continue // the anticheat's own acknowledgement, or an action it undid
+			if !s.insp.client(id, payload) {
+				continue // the answer to a mark, or an action a plugin undid
 			}
 			if id != packet.IDPlayerAuthInput {
 				s.logSettlingPacket(id)
@@ -1178,16 +1245,7 @@ func (s *switchSession) readClient() {
 				if decodeInto(&pk, payload) == nil {
 					s.mu.Lock()
 					s.chunkRadius, s.maxRadius = pk.ChunkRadius, pk.MaxChunkRadius
-					first := !s.radiusSeen
-					s.radiusSeen = true
 					s.mu.Unlock()
-					if s.unchecked || Checks == nil {
-						break
-					}
-					if kick := Checks.ViewDistance(s.id, s.cd, pk.ChunkRadius, pk.MaxChunkRadius, first, s.log); kick != "" {
-						s.disconnect(kick)
-						return
-					}
 				}
 			case packet.IDPlayerAuthInput:
 				if s.settling.Load() && s.unsettled(payload) {
@@ -1257,14 +1315,47 @@ func (s *switchSession) readClient() {
 				}
 			case packet.IDText:
 				var pk packet.Text
-				if decodeInto(&pk, payload) == nil && pk.TextType == packet.TextTypeChat && (s.mutedNow() || s.derivedID && s.host.mutedNow()) {
+				if decodeInto(&pk, payload) == nil && pk.TextType == packet.TextTypeChat && !s.javaProxied() && (s.mutedNow() || s.derivedID && s.host.mutedNow()) {
+					continue
+				} else if pk.TextType == packet.TextTypeChat {
+					if h := pluginHooks(); h != nil {
+						msg, ok := h.Chat(s.playerInfo(), pk.Message)
+						if !ok {
+							continue
+						}
+						if msg != pk.Message {
+							pk.Message = msg
+							raw = withSub(raw, encodePacket(&pk))
+						}
+					}
+				}
+			case packet.IDModalFormResponse:
+				var pk packet.ModalFormResponse
+				if decodeInto(&pk, payload) == nil && isPluginForm(pk.FormID) {
+					s.pluginFormResponse(&pk)
 					continue
 				}
 			case packet.IDCommandRequest:
 				var pk packet.CommandRequest
-				if decodeInto(&pk, payload) == nil && (s.mutedCommand(pk.CommandLine) || s.handleModeration(pk.CommandLine) || s.handleCommand(pk.CommandLine)) {
+				if decodeInto(&pk, payload) != nil {
+					break
+				}
+				if h := pluginHooks(); h != nil {
+					line, ok := h.Command(s.playerInfo(), pk.CommandLine)
+					if !ok {
+						continue
+					}
+					if line != pk.CommandLine {
+						pk.CommandLine = line
+						raw = withSub(raw, encodePacket(&pk))
+					}
+				}
+				if !s.leftToProxy(pk.CommandLine) && (s.mutedCommand(pk.CommandLine) || !pluginOwns(pk.CommandLine) && (s.handleModeration(pk.CommandLine) || s.handleCommand(pk.CommandLine))) {
 					s.noteStaffCommand(pk.CommandLine)
 					continue
+				}
+				if h := pluginHooks(); h != nil && h.RunCommand(s.playerInfo(), pk.CommandLine, s.say) {
+					continue // a plugin's command
 				}
 				// A bare /geyser is admin-only in Geyser: show players its help instead.
 				if strings.EqualFold(strings.TrimSpace(pk.CommandLine), "/geyser") {
@@ -1574,6 +1665,12 @@ func (s *switchSession) requestSwitch(server ServerConfig, reason string) error 
 // requestSwitchElse is requestSwitch with what to do for a player left without a server because the
 // move failed (nil: disconnect them). told: they have seen the reason.
 func (s *switchSession) requestSwitchElse(server ServerConfig, reason string, told bool, orElse func()) error {
+	if s.pp != nil {
+		return s.n.movePlugin(s.id.XUID, server) // the plugin moves its player
+	}
+	if handled, err := s.javaMove(server); handled {
+		return err
+	}
 	if err := s.checkSwitch(server, reason); err != nil {
 		return err
 	}

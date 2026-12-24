@@ -38,6 +38,8 @@ player whose server stops is moved to the next one. Default: the first server.
 | `hold` | `"90s"` (5s to 10m) \| `false` | `"60s"` | keep the server's players on Beacon while it restarts; `false` moves them to another server at once |
 | `hold-message` | text | `"Server restarting, hold on..."` | title held players see |
 | `hold-reasons` | `["text", ...]` | built in | more kick messages that mean the server is restarting |
+| `java-native` | `true` \| `false` | `false` | the server takes Java players itself. Plugins that bring Java players, like Delta, leave it out |
+| `java-address` | `"host:port"` | none | where Java players reach a `java-native` server: a plugin moving a Java player there (`/server`, `/send`) sends them a Java transfer to it |
 | `allowed` | `["xuid", ...]` | everyone | only these players may join; others are told it's closed and don't see it in `/server` |
 | `encryption` | `false` | `true` | tcp only: don't encrypt the link |
 | `compression` | `false` | `true` | tcp only: don't compress the link |
@@ -89,6 +91,10 @@ Another world on another Xbox account. `beacon accounts add <name>` signs it in 
 | `accept-friends` | `true` \| `false` | `true` | accept friend requests |
 | `invites` | `true` \| `false` | `false` | invite routes for this world on the control port ([control API](control-api.md)) |
 | `protocol`, `version` | `2193`, `"1.26.30"` | the main world's | serve another game version from this world |
+
+## [plugins]
+
+Programs in the `plugins` folder run beside Beacon; `[plugins.<name>]` holds each one's settings, and `enabled = false` turns one off. They need `mode = "relay"`. See [plugins](PLUGINS.md).
 
 ## [advanced]
 

@@ -68,12 +68,24 @@ func (s *switchSession) kick(who string, args []string) bool {
 	toServer := kickToServer.Load()
 	if p, ok := s.n.FindPlayer(who); ok {
 		v, on := s.n.sessions.Load(p.XUID)
+		if !on && p.Plugin != "" { // a plugin's player: the plugin disconnects them
+			if s.player() && s.n.IsAdmin(p.XUID, p.Name) {
+				s.message("<red>%s is an admin.</red>", p.Name)
+				return true
+			}
+			if !pluginKick(p.XUID, kickMessage("", reason)) {
+				s.message("<red>Could not kick %s.</red>", p.Name)
+				return true
+			}
+			s.message("<green>Kicked %s.</green>", p.Name)
+			return true
+		}
 		if !on {
 			s.message("<red>%s is not online.</red>", p.Name)
 			return true
 		}
 		o := v.(*switchSession)
-		if s.reply == nil && s.n.IsAdmin(o.id.XUID, o.id.DisplayName) { // the console may
+		if s.player() && s.n.IsAdmin(o.id.XUID, o.id.DisplayName) { // the console may
 			s.message("<red>%s is an admin.</red>", p.Name)
 			return true
 		}
@@ -93,7 +105,7 @@ func (s *switchSession) kick(who string, args []string) bool {
 		s.message("<green>Kicked %s.</green>", p.Name)
 		return true
 	}
-	for _, j := range javaPlayersOn() {
+	for _, j := range s.n.javaPlayersOn() {
 		if !strings.EqualFold(j.name, who) || j.uuid == "" {
 			continue
 		}

@@ -1,0 +1,6 @@
+name = "example"
+version = "1.0.0"
+api-version = 3
+description = "/hub, /servers, a welcome and a chat filter"
+executable = "example"
+permissions = ["proxy"]

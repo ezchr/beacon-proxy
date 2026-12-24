@@ -101,7 +101,7 @@ func consoleCommand(fields []string, stop context.CancelFunc) []string {
 		}
 		return out
 	case "reload":
-		return reloadConfig()
+		return reloadConfig(strings.Join(fields[1:], " "))
 	case "ban", "banip", "mute", "unban", "unbanip", "unmute", "banlist", "mutelist", "admin":
 		if network == nil {
 			return []string{fields[0] + " needs mode = \"relay\"."}
@@ -117,7 +117,8 @@ func consoleCommand(fields []string, stop context.CancelFunc) []string {
 			"glist                     players on every server",
 			"send <player|all> <srv>   move players to a server",
 			"broadcast [on|off]        show or hide the world in the Friends tab",
-			"reload                    reread beacon.toml without a restart",
+			"reload [plugins|<plugin>] reread beacon.toml; update plugins with a staged .new",
+			"                          (plugins: restart all; <plugin>: restart that one)",
 			"debug                     log packets to a file: type it for how",
 			"ban <player> [time] [why] keep them out (30m, 12h, 7d, 4w; left out: no end)",
 			"banip <player|ip> [time]  the same for an address",

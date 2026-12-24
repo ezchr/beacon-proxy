@@ -44,6 +44,11 @@ func (n *Network) Close(msg string) (int, error) {
 		}
 		return true
 	})
+	for _, p := range pluginPlayerList() {
+		if !n.isStaff(p.XUID, p.Name) && pluginKick(p.XUID, msg) {
+			kicked++
+		}
+	}
 	n.Log.Info("network closed", "message", msg, "disconnected", kicked)
 	return kicked, nil
 }

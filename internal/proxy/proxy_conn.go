@@ -444,13 +444,19 @@ func (conn *ProxyConn) handleLogin(pk *packet.Login) error {
 		err        error
 		authResult login.AuthResult
 	)
-	conn.identityData, conn.clientData, authResult, err = login.Parse(pk.ConnectionRequest, conn.oidcVerifier)
+	inProcess, verifier := InProcess(conn.conn), conn.oidcVerifier
+	if inProcess {
+		// A plugin's player: the login is offline (self-signed), and trusted because the plugin
+		// proved itself when it opened the connection, never because of an address.
+		verifier = nil
+	}
+	conn.identityData, conn.clientData, authResult, err = login.Parse(pk.ConnectionRequest, verifier)
 	if err != nil {
 		return fmt.Errorf("parse login request: %w", err)
 	}
 
 	// Make sure the player is logged in with XBOX Live when necessary.
-	if !authResult.XBOXLiveAuthenticated && conn.authEnabled {
+	if !authResult.XBOXLiveAuthenticated && conn.authEnabled && !inProcess {
 		_ = conn.WritePacket(&packet.Disconnect{Message: text.Colourf("<red>You must be logged in with XBOX Live to join.</red>")})
 		return fmt.Errorf("client was not authenticated to XBOX Live")
 	}
@@ -471,6 +477,9 @@ func (conn *ProxyConn) handleLogin(pk *packet.Login) error {
 			}
 		}
 	}
+	if d, ok := conn.conn.(interface{ DisableEncryption() bool }); ok && d.DisableEncryption() {
+		encrypt = false // an in-memory connection: nothing to encrypt
+	}
 	if encrypt {
 		if err := conn.enableEncryption(authResult.PublicKey); err != nil {
 			return fmt.Errorf("enable encryption: %w", err)
@@ -487,6 +496,16 @@ func (conn *ProxyConn) handleRequestNetworkSettings(pk *packet.RequestNetworkSet
 		return err
 	}
 	conn.requestNetworkSettingsHandled = true
+	if d, ok := conn.conn.(interface{ DisableCompression() bool }); ok && d.DisableCompression() {
+		// An in-memory connection: compressing would only cost CPU.
+		if err := conn.WritePacket(&packet.NetworkSettings{CompressionThreshold: 0, CompressionAlgorithm: packet.CompressionAlgorithmNone}); err != nil {
+			return fmt.Errorf("send NetworkSettings: %w", err)
+		}
+		conn.enc.EnableCompression(packet.NopCompression, 0)
+		conn.dec.EnableCompression(packet.NopCompression, 1024*1024*1024)
+		conn.dec.DisableBatchPacketLimit() // a trusted plugin, not a client
+		return nil
+	}
 	if err := conn.WritePacket(&packet.NetworkSettings{
 		CompressionThreshold: uint16(DefaultCompressionThreshold),
 		CompressionAlgorithm: conn.compression.EncodeCompression(),
@@ -657,3 +676,9 @@ func (c *ProxyConn) Requeue(pks [][]byte) {
 
 // SetForwarding makes ForwardIdentity add a Beacon forwarding claim signed with f.
 func (c *ProxyConn) SetForwarding(f *Forwarding) { c.forwarding = f }
+
+// InProcess reports whether conn is a player's that a plugin brought in (bridge.LocalConn): its login is trusted without Xbox Live.
+func InProcess(conn any) bool {
+	c, ok := conn.(interface{ InProcess() bool })
+	return ok && c.InProcess()
+}

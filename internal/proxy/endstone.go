@@ -3,6 +3,8 @@ package proxy
 import (
 	"bytes"
 	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -124,6 +126,27 @@ func LoginToken(request []byte) string {
 }
 
 // JWTClaims reads a JWT's claims without checking its signature.
+// OfflineTokenClaims are the claims of the token in an offline login gophertunnel makes for id,
+// the form Endstone forwarding takes: a probe's claims when there is no account to copy them from
+// (beacon -offline).
+func OfflineTokenClaims(id login.IdentityData) (map[string]json.RawMessage, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	chainJSON, _, err := splitRequest(login.EncodeOffline(id, login.ClientData{}, key, false))
+	if err != nil {
+		return nil, err
+	}
+	var req struct {
+		Token string `json:"Token"`
+	}
+	if err := json.Unmarshal(chainJSON, &req); err != nil {
+		return nil, err
+	}
+	return JWTClaims(req.Token)
+}
+
 func JWTClaims(token string) (map[string]json.RawMessage, error) {
 	claims := map[string]json.RawMessage{}
 	return claims, jwtClaims(token, &claims)

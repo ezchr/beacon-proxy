@@ -67,6 +67,9 @@ type Config struct {
 	// WorldPlayers, when set, counts the players on the relay who joined through this Friends-tab
 	// world (one counter per world): it is the player count the world shows.
 	WorldPlayers *atomic.Int64
+	// World names the way players of this config came in, for plugins: the Friends-tab world's host
+	// account, or "direct IP".
+	World string
 	// DirectIP marks the direct-IP door's connections: players who typed the address, not ones joining
 	// a world from the Friends tab or an invite.
 	DirectIP bool
@@ -212,16 +215,25 @@ func HandleConn(ctx context.Context, conn *nethernet.Conn, cfg Config) {
 	}
 	log.Info("player authenticated via xbox live", "displayName", identity.DisplayName, "xuid", identity.XUID, "serverAddress", clientConn.ClientData().ServerAddress)
 	logLoginSize(log, clientConn.RawLoginPacket(), clientConn.ClientData())
+	details := newLoginDetails(nil, cfg, identity, clientConn.ClientData(), clientConn.RawLoginPacket(), clientConn.Protocol(), conn, nil)
+	if msg, refused := checkLogin(details); refused {
+		log.Info("join refused by a plugin's login check", "message", msg)
+		refuseClient(clientConn, msg)
+		return
+	}
 	if !worldNonceOK(cfg, identity.XUID, identity.DisplayName, clientConn.ClientData(), conn.RemoteAddr().String(), log) {
+		loginRefused(details, "world nonce refused")
 		_ = clientConn.WritePacket(&packet.Disconnect{Message: nonceRefusal})
 		time.Sleep(time.Second)
 		return
 	}
 	if !libraryLoginOK(identity, clientConn.ClientData(), conn.RemoteAddr(), !cfg.DirectIP, log) {
+		loginRefused(details, "a client library's default login")
 		_ = clientConn.WritePacket(&packet.Disconnect{Message: libraryRefusal})
 		time.Sleep(time.Second)
 		return
 	}
+
 	// The backend only gets the relay's re-signed login, which GeyserMC's skin API refuses.
 	uploadSkin(clientConn.RawLoginPacket(), log)
 

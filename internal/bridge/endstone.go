@@ -18,6 +18,7 @@ import (
 
 	"github.com/df-mc/go-nethernet"
 	"github.com/ezchr/beacon-proxy/internal/proxy"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
@@ -34,8 +35,7 @@ const (
 
 // endstoneKey loads the forwarding key, making it the first time a server needs it.
 func (n *Network) endstoneKey() (*ecdsa.PrivateKey, error) {
-	n.endstoneOnce.Do(func() { n.endstoneK, n.endstoneErr = loadEndstoneKey(endstoneKeyFile, endstonePublicFile, n.Log) })
-	return n.endstoneK, n.endstoneErr
+	return EndstoneKey(n.Log)
 }
 
 // loadEndstoneKey reads the P-384 key in keyFile, or makes one, and (re)writes its public half to
@@ -109,6 +109,12 @@ func (n *Network) probeClaims(ctx context.Context) map[string]json.RawMessage {
 				return claims
 			}
 		}
+	}
+	// No account (beacon -offline): an offline login's claims, as Delta's logins have.
+	if claims, err := proxy.OfflineTokenClaims(login.IdentityData{XUID: learnerXUID, DisplayName: "beaconprobe",
+		Identity: "6e327061-636b-3300-8000-000000000003"}); err == nil {
+		delete(claims, "cpk")
+		return claims
 	}
 	return map[string]json.RawMessage{"ipt": json.RawMessage(`"PlayFab"`)}
 }

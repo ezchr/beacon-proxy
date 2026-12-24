@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"github.com/ezchr/beacon-proxy/internal/anticheat"
 	"log/slog"
 	"slices"
 	"strings"
@@ -39,8 +38,19 @@ func applyLive(cfg FileConfig) {
 }
 
 // reloadConfig rereads beacon.toml (console reload, /beacon reload), applies what can change while
-// players are on, and says what needs a restart.
-func reloadConfig() []string {
+// players are on, and says what needs a restart; then reloads the plugins (plugins.Manager.Reload:
+// a staged .new is moved in; target "plugins" or a plugin's name restarts them).
+func reloadConfig(target string) []string {
+	out := reloadBeaconToml()
+	if pluginManager != nil {
+		out = append(out, pluginManager.Reload(target)...)
+	} else if target != "" {
+		out = append(out, "no plugins are running")
+	}
+	return out
+}
+
+func reloadBeaconToml() []string {
 	runningMu.Lock()
 	defer runningMu.Unlock()
 	prevMain := mainWorld
@@ -53,6 +63,7 @@ func reloadConfig() []string {
 		return []string{"beacon.toml not reloaded: " + err.Error()}
 	}
 	cur := running
+	next.Servers = withAddedServers(next.Servers) // the plugins' (pluginproxy.go)
 	if next.BackendTransport != cur.BackendTransport {
 		return []string{"mode changed: restart Beacon for that; nothing was reloaded"}
 	}
@@ -69,11 +80,14 @@ func reloadConfig() []string {
 	}
 	applyLive(next)
 	out = append(out, fmt.Sprintf("seamless same-dimension switches: %t", next.SeamlessSwitches))
+	if pluginManager != nil {
+		pluginManager.SetConfigs(next.Plugins) // applied by Reload, after this
+		// After the unlock: the plugins read the new list through running.
+		defer func() { go pluginManager.BackendsChanged() }()
+	}
 	out = append(out, "admins, moderators, max-players, forced hosts, ping passthrough, rate limits and cross-server chat reloaded")
-	if err := anticheat.Load(); err != nil {
-		out = append(out, "anticheat.json not reloaded: "+err.Error())
-	} else {
-		out = append(out, fmt.Sprintf("anticheat.json reloaded (on: %v)", anticheat.Enabled()))
+	if pluginManager != nil {
+		pluginManager.Reloading()
 	}
 
 	// Friends-tab settings of the running worlds: their sessions are updated in place.

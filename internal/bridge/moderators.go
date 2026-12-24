@@ -50,7 +50,7 @@ func (n *Network) isStaff(xuid, name string) bool {
 // moderator reports whether this session acts as a moderator: a player in game who is one (and not
 // an admin), or a Java proxy's moderator (ModerateAs).
 func (s *switchSession) moderator() bool {
-	if s.reply != nil {
+	if s.reply != nil && s.pp == nil {
 		return s.limited
 	}
 	return !s.isAdmin() && isModerator(s.id.XUID, s.id.DisplayName)

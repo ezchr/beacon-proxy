@@ -108,6 +108,9 @@ func (c *controlServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if serveNetworkControl(w, r) {
 		return
 	}
+	if pluginManager != nil && pluginManager.ServeRoute(w, r) {
+		return
+	}
 	if serveChat(w, r) {
 		return
 	}
@@ -176,6 +179,11 @@ func (c *controlServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(network.JavaState(list))
+		return
+	case path == "/reload":
+		// The console's reload, for a Beacon running as a service with no console: it says what was
+		// reloaded and what needs a restart.
+		_, _ = io.WriteString(w, strings.Join(reloadConfig(r.URL.Query().Get("plugins")), "\n")+"\n")
 		return
 	case path == "/packetdebug":
 		_, _ = io.WriteString(w, strings.Join(bridge.DebugCommand(r.URL.Query().Get("cmd")), "\n")+"\n")

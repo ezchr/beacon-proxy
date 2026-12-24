@@ -60,6 +60,10 @@ func NetworkPlayers() int {
 	return int(max(onlineBedrock.Load(), 0)) + javaPlayers()
 }
 
+// countedByJavaProxy reports whether the Java proxy already counts this player (java.txt), so the
+// relay must not count them again.
+func countedByJavaProxy(p *LocalPlayer) bool { return p != nil && p.JavaProxied && javaCountKept() }
+
 // javaCountKept reports whether the Java proxy keeps its count in PlayerCountDir (java.txt written
 // within the last day).
 func javaCountKept() bool {

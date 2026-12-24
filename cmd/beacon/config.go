@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/ezchr/beacon-proxy/internal/bridge"
+	"github.com/ezchr/beacon-proxy/internal/plugins"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"os"
 	"strings"
@@ -65,6 +66,10 @@ type FileConfig struct {
 	// Notes are things worth telling the operator about the file that was loaded - old setting
 	// names, settings the chosen mode ignores. Never read from or written to the file.
 	Notes []string `json:"-"`
+
+	// PluginsDir and Plugins are [plugins] in beacon.toml (plugins.go, docs/PLUGINS.md).
+	PluginsDir string                    `json:"-"`
+	Plugins    map[string]plugins.Config `json:"-"`
 
 	// ForwardingSecret signs a Beacon forwarding claim into backend logins (beacon.toml
 	// relay mode); nil leaves logins unsigned.

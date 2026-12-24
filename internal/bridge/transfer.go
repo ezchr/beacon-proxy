@@ -32,6 +32,7 @@ import (
 const transferTimeout = 60 * time.Second
 
 type transfer struct {
+	from     string // the server the player came from
 	start    time.Time
 	answered time.Duration // until the new server's StartGame
 	phase1   time.Duration // until the client left the old world
@@ -117,6 +118,27 @@ func (s *switchSession) tryMove(server ServerConfig, reason string, told bool) (
 	if !server.Allows(s.id.XUID) {
 		s.message("<red>%s</red>", closedServerMessage)
 		return false
+	}
+	if h := pluginHooks(); h != nil {
+		to, deny, refused := h.BeforeSwitch(s.playerInfo(), server.Name, reason)
+		if refused {
+			if deny != "" {
+				s.say(deny)
+			}
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return (s.cur == nil || isClosed(s.cur)) && s.hold == nil
+		}
+		if !strings.EqualFold(to, server.Name) {
+			other := s.n.server(to)
+			if other == nil || !other.Allows(s.id.XUID) || !other.Accepts(s.proto) {
+				s.log.Warn("network: a plugin sent the player to a server they can't join, using the first one", "server", to, "instead", server.Name)
+			} else if s.serverName() == other.Name && reason == "" {
+				return false
+			} else {
+				server = *other
+			}
+		}
 	}
 	start := time.Now()
 	if reason != "" && !told {
@@ -215,7 +237,7 @@ func (s *switchSession) moveWithLink(l *link, server ServerConfig, start time.Ti
 	if s.canSwitchSeamlessly(sg) {
 		return s.moveSeamlesslyLocked(l, old, server, start, answered, held)
 	}
-	t := &transfer{start: start, answered: answered, l: l, target: sg.Dimension, spawn: sg.PlayerPosition, rot: mgl32.Vec2{sg.Pitch, sg.Yaw}, phase: 1, queueing: true}
+	t := &transfer{from: nameOf(old), start: start, answered: answered, l: l, target: sg.Dimension, spawn: sg.PlayerPosition, rot: mgl32.Vec2{sg.Pitch, sg.Yaw}, phase: 1, queueing: true}
 	s.transfer = t
 	s.cur = l
 	if s.n.usesRequestMode(server.Name) {
@@ -318,6 +340,11 @@ func (s *switchSession) resetClientLocked(sg *packet.StartGame) []packet.Packet 
 		out = append(out, &packet.Respawn{Position: sg.PlayerPosition, State: packet.RespawnStateReadyToSpawn, EntityRuntimeID: s.clientRID})
 	}
 	out = append(out, s.clearClientLocked()...)
+	if s.cur != nil {
+		// The client gets only settings drawn from this StartGame: a plugin that inspects them must
+		// learn the new server's game mode (and that the old server's flight is gone) from it too.
+		s.insp.server(s.cur.server.Name, sg)
+	}
 	return append(out, startGameSettings(sg)...)
 }
 
@@ -738,6 +765,9 @@ func (t *transfer) tryFinalize(s *switchSession) {
 	s.log.Info("network: move finished", "server", t.l.server.Name, "serverAnswered", t.answered.Round(time.Millisecond),
 		"leftOldWorld", t.phase1.Round(time.Millisecond), "inNewWorld", t.phase2.Round(time.Millisecond),
 		"total", time.Since(t.start).Round(time.Millisecond))
+	if h := pluginHooks(); h != nil {
+		h.Switched(s.playerInfo(), t.from)
+	}
 }
 
 // fail gives up on a move that already took the player off their old server: there is nothing to go

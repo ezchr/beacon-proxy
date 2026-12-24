@@ -227,6 +227,10 @@ func (p *serverListProvider) body(req *http.Request) []byte {
 		entry.Protocol = int32(v)
 		entry.Version = proxy.VersionName(int32(v))
 	}
+	if h := pluginHooks(); h != nil {
+		e := h.ServerList(ListEntry{Name: entry.Name, Level: entry.Level, Players: entry.Players, MaxPlayers: entry.MaxPlayers})
+		entry.Name, entry.Level, entry.Players, entry.MaxPlayers = e.Name, e.Level, e.Players, e.MaxPlayers
+	}
 	b, err := json.Marshal(entry)
 	if err != nil {
 		// Marshalling a fixed struct cannot realistically fail, but never serve a nil body.

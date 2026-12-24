@@ -25,7 +25,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ezchr/beacon-proxy/internal/anticheat"
 	"github.com/ezchr/beacon-proxy/internal/bridge"
 	"github.com/ezchr/beacon-proxy/internal/invitequeue"
 	"github.com/ezchr/beacon-proxy/internal/proxy"
@@ -65,10 +64,13 @@ var loginVerifier *session.Session
 var errTokenRenewal = errors.New("proactive session renewal")
 
 func main() {
-	debug := false
+	debug, offline := false, false
 	for _, a := range os.Args[1:] {
 		if a == "-debug" || a == "--debug" {
 			debug = true
+		}
+		if a == "-offline" || a == "--offline" {
+			offline = true
 		}
 	}
 	level := slog.LevelInfo
@@ -170,6 +172,31 @@ func main() {
 	running = cfg
 	applyLive(cfg)
 	bridge.ReloadHook = reloadConfig
+	bridge.ReloadPluginNames = func() []string {
+		if pluginManager == nil {
+			return nil
+		}
+		return pluginManager.Names()
+	}
+
+	// Plugins (plugins.go, docs/PLUGINS.md): started before the sign-in so a plugin never waits on
+	// Xbox Live; they stop when Beacon does.
+	pluginCtx, stopPlugins := context.WithCancel(ctx)
+	offlineMode, stopBeacon = offline, stop
+	startPlugins(pluginCtx, cfg, log)
+	defer func() {
+		stopPlugins()
+		pluginManager.Wait()
+	}()
+	if offline {
+		bridge.LoadClosed()
+		// -offline: beacon.toml and the plugins only. No Xbox sign-in, no broadcast, no control
+		// port and no door for Bedrock players: for trying plugins against test servers without
+		// touching any account.
+		log.Warn("offline mode: no sign-in, no broadcast, no door for Bedrock players; only plugins run (end or Ctrl+C to stop)")
+		<-ctx.Done()
+		return
+	}
 
 	// The primary broadcast's account (token.json). Signed in here, before the per-broadcast
 	// code, because the direct-IP front door below also relays with this account's identity.
@@ -234,14 +261,6 @@ func main() {
 		log.Error("invalid [servers] in beacon.toml", "err", err)
 		exit(1)
 	}
-	anticheat.Logger = log
-	anticheat.Alert = network.AlertStaff
-	if err := anticheat.Load(); err != nil {
-		log.Error("anticheat.json not loaded, the anticheat is off", "err", err)
-	} else if anticheat.Enabled() {
-		log.Info("anticheat on (anticheat.json)", "checks", len(anticheat.Checks()))
-	}
-
 	var allowXUID func(string) bool
 	if len(cfg.AllowedXUIDs) > 0 {
 		allowed := make(map[string]bool, len(cfg.AllowedXUIDs))
@@ -421,6 +440,10 @@ func runSession(ctx context.Context, authSession *session.Session, rta *xbl.RTA,
 	relayCfg := relayConfig(cfg, authSession, allowXUID, friendActivity, log)
 	relayCfg.FirstServerFunc = func() string { return live.settings().Server }
 	relayCfg.OnlyAllowedFunc = func() bool { return live.settings().OnlyAllowed }
+	relayCfg.World = cfg.HostName
+	if relayCfg.World == "" {
+		relayCfg.World = cfg.WorldName
+	}
 
 	ln, netherNetID, pmsgID, err := bridge.Listen(ctx, authSession, netherNetID, relayCfg, log)
 	if err != nil {
@@ -766,6 +789,14 @@ func runSession(ctx context.Context, authSession *session.Session, rta *xbl.RTA,
 	return sessionID, netherNetID, err
 }
 
+// directIPRelay marks the direct-IP door's config: its players typed the address, they did not join
+// a world.
+func directIPRelay(c bridge.Config) bridge.Config {
+	c.World = "direct IP"
+	c.DirectIP = true
+	return c
+}
+
 // relayConfig builds the bridge configuration shared by both front doors. Both the Friends-tab
 // listener and the direct-IP listener are served with the value this returns, deliberately: any
 // difference between them would be a difference in how a player's identity reaches the backend,
@@ -909,13 +940,6 @@ func identityCacheFor(s *session.Session, log *slog.Logger) *bridge.IdentityCach
 
 // withoutFirstServer is cfg for the direct-IP door: a Friends-tab world's own first server does not
 // apply to players who join by address.
-// directIPRelay marks the direct-IP door's config: its players typed the address, they did not join
-// a world.
-func directIPRelay(c bridge.Config) bridge.Config {
-	c.DirectIP = true
-	return c
-}
-
 func withoutFirstServer(cfg FileConfig) FileConfig {
 	cfg.FirstServer = ""
 	return cfg

@@ -77,9 +77,6 @@ type Network struct {
 	// ForwardingSecret, when set, signs a Beacon forwarding claim into every backend login.
 	ForwardingSecret []byte
 	// The key logins to forwarding = "endstone" servers are signed with, loaded at first use.
-	endstoneOnce sync.Once
-	endstoneK    *ecdsa.PrivateKey
-	endstoneErr  error
 	// Dir holds the per-server content cache and downloaded packs.
 	Dir string
 	// Identity mints NetherNet client identities for NetherNet servers.
@@ -173,6 +170,12 @@ type ServerConfig struct {
 	// both only cost CPU on each end. Only Dragonfly's TCP listener (through gophertunnel) grants them.
 	NoEncryption  bool `json:"no_encryption,omitempty"`
 	NoCompression bool `json:"no_compression,omitempty"`
+	// JavaNative (java-native = true) marks a server that speaks Java Edition itself: plugins that
+	// bring Java players in leave it alone.
+	JavaNative bool `json:"java_native,omitempty"`
+	// JavaAddress (java-address = "host:port") is where Java players reach a java-native server:
+	// a plugin moving a Java player there (/server, /send) transfers them to it.
+	JavaAddress string `json:"java_address,omitempty"`
 	// Allowed (allowed = ["xuid", ...] in beacon.toml) are the only players who may join the server;
 	// empty: anyone.
 	Allowed []string `json:"allowed,omitempty"`
@@ -1609,19 +1612,31 @@ func (n *Network) Sessions() map[string]string {
 }
 
 // Player is someone connected through the network.
-type Player struct{ XUID, Name, Server string }
+type Player struct {
+	XUID, Name, Server, World string
+	// Plugin is the plugin that brought the player in (pluginplayers.go), "" for the relay's.
+	Plugin string
+	// Local: the relay serves them, a plugin brought them in (inprocess.go).
+	Local bool
+}
+
+// java reports a Java player: only plugins bring those in.
+func (p Player) java() bool { return p.Plugin != "" || p.Local }
 
 // Players lists who is connected, by server, then name.
 func (n *Network) Players() []Player {
 	var out []Player
 	n.sessions.Range(func(k, v any) bool {
 		s := v.(*switchSession)
-		out = append(out, Player{XUID: k.(string), Name: s.id.DisplayName, Server: s.serverName()})
+		out = append(out, Player{XUID: k.(string), Name: s.id.DisplayName, Server: s.serverName(), World: s.cfg.World, Local: s.java != nil})
 		for _, g := range s.ptPlayers() { // split-screen players the server logs in itself
-			out = append(out, Player{XUID: g.XUID, Name: g.DisplayName, Server: s.serverName()})
+			out = append(out, Player{XUID: g.XUID, Name: g.DisplayName, Server: s.serverName(), World: s.cfg.World})
 		}
 		return true
 	})
+	for _, p := range pluginPlayerList() { // a plugin's players (Delta's Java players)
+		out = append(out, Player{XUID: p.XUID, Name: p.Name, Server: p.Server, World: pluginPlayerWorld, Plugin: p.Plugin})
+	}
 	slices.SortFunc(out, func(a, b Player) int {
 		if c := strings.Compare(a.Server, b.Server); c != 0 {
 			return c
@@ -1646,10 +1661,11 @@ func (n *Network) GList() []string {
 	byServer := map[string][]string{}
 	players := n.Players()
 	for _, p := range players {
-		byServer[strings.ToLower(p.Server)] = append(byServer[strings.ToLower(p.Server)], p.Name)
+		name := p.Name
+		byServer[strings.ToLower(p.Server)] = append(byServer[strings.ToLower(p.Server)], name)
 	}
 	// Java players, as the Java proxy reports them (javaping.go), on the server of the same name.
-	java := javaPlayersOn()
+	java := n.javaPlayersOn()
 	order := n.ServerNames()
 	for _, j := range java {
 		key := strings.ToLower(j.server)
@@ -1659,9 +1675,15 @@ func (n *Network) GList() []string {
 		byServer[key] = append(byServer[key], j.name)
 	}
 	total := len(players) + len(java)
+	javaN := len(java)
+	for _, p := range players {
+		if p.java() {
+			javaN++
+		}
+	}
 	head := fmt.Sprintf("%d players online.", total)
-	if len(java) > 0 {
-		head = fmt.Sprintf("%d players online (%d Bedrock, %d Java).", total, len(players), len(java))
+	if javaN > 0 {
+		head = fmt.Sprintf("%d players online (%d Bedrock, %d Java).", total, total-javaN, javaN)
 	}
 	lines := []string{head}
 	for _, name := range order {
@@ -1703,6 +1725,13 @@ func (n *Network) Send(who, server string) (int, error) {
 	var moves []func()
 	for _, p := range targets {
 		if strings.EqualFold(p.Server, server) {
+			continue
+		}
+		if p.Plugin != "" { // the plugin moves its player
+			if to.Allows(p.XUID) {
+				xuid := p.XUID
+				moves = append(moves, func() { _ = n.movePlugin(xuid, to) })
+			}
 			continue
 		}
 		v, ok := n.sessions.Load(p.XUID)
@@ -1747,13 +1776,16 @@ func runBatched(moves []func(), batch int) {
 
 // Switch moves a player (by XUID) to a server.
 func (n *Network) Switch(xuid, server string) error {
-	v, ok := n.sessions.Load(xuid)
-	if !ok {
-		return fmt.Errorf("player %s is not connected through this relay", xuid)
-	}
 	s := n.server(server)
 	if s == nil {
 		return fmt.Errorf("no server named %q", server)
+	}
+	if _, ok := pluginPlayer(xuid); ok {
+		return n.movePlugin(xuid, *s)
+	}
+	v, ok := n.sessions.Load(xuid)
+	if !ok {
+		return fmt.Errorf("player %s is not connected through this relay", xuid)
 	}
 	return v.(*switchSession).requestSwitch(*s, "")
 }

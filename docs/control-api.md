@@ -32,6 +32,7 @@ curl 127.0.0.1:7777/listing/status
 | `/broadcast/run?args=<on\|off\|status [world]>&by=<name>` | `/broadcast` as Beacon answers it, for a Java proxy's own `/broadcast`; `/broadcast/worlds` lists the world names |
 | `/names` | everyone on the network, Bedrock and reported Java players, one name a line (for a Java proxy's command suggestions) |
 | `/glist` | the players on every server, Bedrock and the Java ones a Java proxy reported, as `/glist` shows them |
+| `/reload` | reloads `beacon.toml` like the console's `reload`, and the plugins (a staged `<executable>.new` is moved in, see [plugins](PLUGINS.md)); `?plugins=plugins` restarts every plugin, `?plugins=<name>` that one. Answers what was reloaded and what needs a restart |
 | `/packetdebug?cmd=<what>` | packet logging, like the `debug` console command; see [Debugging](debugging.md) |
 | `/debug/pprof/...` | Go's profiler, only when Beacon runs with `-debug` |
 

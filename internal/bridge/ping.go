@@ -32,6 +32,9 @@ func playerPing(xuid string) (time.Duration, bool) {
 		return 0, false
 	}
 	d := clientRoundTrip(l.client)
+	if _, local := l.client.(LocalConn); local && d <= 0 {
+		return 0, false // the plugin has not said yet
+	}
 	if l.backend != nil {
 		d += clientRoundTrip(l.backend) // the server leg, for a server on another machine
 	}

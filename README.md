@@ -291,6 +291,8 @@ All on by default unless noted; details in [Features](docs/features.md).
   players.
 - **HTTPS certificates (opt-in)** for joining by address: a free one from Let's Encrypt (`domain`)
   or your own (`tls-cert`, `tls-key`).
+- **Plugins:** commands, events, menus, servers that come and go, or players from another game, in
+  programs of your own that run beside Beacon. See [Plugins](docs/PLUGINS.md).
 - **Split-screen:** a console player's split-screen guests join as players of their own and follow
   their host between servers.
 - **Network-wide player count** in the server list.
@@ -342,7 +344,7 @@ In Beacon's console:
 | `broadcast [on\|off] [world]` | show or hide worlds on the Friends tab: every world, or one by name; alone, lists them |
 | `invites start\|stop\|status` | Xbox invites to the players `beacon scrape` found |
 | `friendadd <server>\|stop\|status` | friend requests to the players seen on a server |
-| `reload` | reread `beacon.toml` without a restart, and say what still needs one |
+| `reload [plugins\|<plugin>]` | reread `beacon.toml` without a restart, and say what still needs one; update or restart plugins |
 | `ban`, `banip`, `mute`, `unban`, `unbanip`, `unmute`, `banlist`, `mutelist` | as in game, without the slash |
 | `admin add\|remove <player>`, `admin list` | make or unmake a Beacon admin |
 | `debug` | log packets to a file; type it alone for how, or see [Debugging](docs/debugging.md) |
@@ -358,6 +360,7 @@ From a shell:
 | `beacon accounts list` | the Xbox accounts hosting the world, with their friend counts |
 | `beacon accounts add <name>` | add another hosting account (30 more join slots) |
 | `beacon accounts remove <name>` | remove one |
+| `beacon -offline` | run only `beacon.toml` and the plugins, without signing in: for trying plugins against test servers, see [plugins](docs/PLUGINS.md) |
 | `beacon scrape <server>` | collect the players seen on a server or friends' worlds, to invite them; see [scraper](docs/scraper.md) |
 | `beacon worlds` | the Friends-tab worlds the scraper account's friends have open |
 
@@ -390,6 +393,7 @@ Sign in once by running `./beacon` by hand in that folder, then
 - [Player-info forwarding](docs/forwarding.md): how servers know a login came from Beacon, and
   the claim format for writing a check for another server.
 - [Friends tab](docs/friends-tab.md): accounts, friend limits and invites.
+- [Plugins](docs/PLUGINS.md): installing plugins, and the plugin API for writing them.
 - [Control API](docs/control-api.md): the local HTTP routes for your servers and scripts.
 - [Scraper](docs/scraper.md): `beacon scrape`, which collects players to invite.
 - [Building from source](docs/building.md)

@@ -50,9 +50,14 @@ func (s *switchSession) injectCommands(raw, payload []byte) []byte {
 		}
 		pk.Commands = kept
 	}
-	have := map[string]bool{}
+	have, theirs := map[string]bool{}, map[string]protocol.Command{}
 	for _, c := range pk.Commands {
 		have[c.Name] = true
+		theirs[c.Name] = c
+	}
+	if s.javaProxied() {
+		// Behind a Java proxy, /server, /send and /glist are the proxy's (inprocess.go).
+		have["server"], have["send"], have["glist"] = true, true, true
 	}
 	// /geyser reaches Bedrock without its subcommands (Geyser registers it on Velocity as a plain
 	// command): give it the ones this player may use, so they are suggested.
@@ -105,7 +110,7 @@ func (s *switchSession) injectCommands(raw, payload []byte) []byte {
 			Overloads: serverOverloads(),
 		})
 		added = true
-	} else {
+	} else if !s.javaProxied() {
 		// A server behind Velocity already lists Velocity's /server, whose server names Java
 		// clients get as they type, which Bedrock can't: the relay answers /server itself, so its
 		// list of servers replaces Velocity's options.
@@ -170,6 +175,13 @@ func (s *switchSession) injectCommands(raw, payload []byte) []byte {
 			return protocol.CommandParameter{Name: "action", Type: protocol.CommandArgValid | protocol.CommandArgEnum | actions, Optional: optional}
 		}
 		overloads := []protocol.CommandOverload{{Parameters: []protocol.CommandParameter{first(true)}}}
+		if targets := reloadTargets(); len(targets) > 0 {
+			// /beacon reload [plugins|<plugin>]
+			overloads = append(overloads, protocol.CommandOverload{Parameters: []protocol.CommandParameter{
+				first(false),
+				{Name: "plugins", Type: protocol.CommandArgValid | protocol.CommandArgEnum | enum("BeaconReloadTarget", append([]string{"plugins"}, targets...)), Optional: true},
+			}})
+		}
 		if s.n.Listing != nil {
 			states := enum("BeaconBroadcast", []string{"on", "off", "status"})
 			worlds := enum("BeaconBroadcastWorld", s.n.Listing.Worlds())
@@ -200,14 +212,48 @@ func (s *switchSession) injectCommands(raw, payload []byte) []byte {
 		s.injectModeration(&pk, enum)
 		added = true
 	}
+	if h := pluginHooks(); h != nil {
+		// Beacon's commands that a plugin replaces go; the server's own form comes back for players
+		// who may not use the plugin's.
+		kept := pk.Commands[:0]
+		for _, c := range pk.Commands {
+			if h.OwnsCommand(c.Name) {
+				var ok bool
+				if c, ok = theirs[c.Name]; !ok {
+					continue
+				}
+			}
+			kept = append(kept, c)
+		}
+		pk.Commands = kept
+	}
+	if s.addPluginCommands(&pk, enum) {
+		added = true
+	}
 	if !added && !changed {
 		return raw
 	}
 	return encodePacket(&pk)
 }
 
-// ReloadHook reloads beacon.toml and describes what changed (/beacon reload); set by the program.
-var ReloadHook func() []string
+// ReloadHook reloads beacon.toml and the plugins and describes what changed (/beacon reload
+// [plugins|<plugin>]); set by the program. A plugin with a staged <executable>.new is updated;
+// "plugins" restarts every plugin, a plugin's name restarts that one.
+var ReloadHook func(target string) []string
+
+// ReloadPluginNames lists the plugins /beacon reload can name; set by the program.
+var ReloadPluginNames func() []string
+
+func reloadTargets() []string {
+	if ReloadPluginNames == nil {
+		return nil
+	}
+	return ReloadPluginNames()
+}
+
+// player reports whether the session acts as a player, with a player's permissions: one in game,
+// or a plugin's player (pluginplayers.go). The console's and the Java proxy's stand-ins do not.
+func (s *switchSession) player() bool { return s.reply == nil || s.pp != nil }
 
 func (s *switchSession) isAdmin() bool {
 	return s.n.IsAdmin(s.id.XUID, s.id.DisplayName)
@@ -235,7 +281,7 @@ func (s *switchSession) handleCommand(line string) bool {
 				}
 				if strings.EqualFold(n, cur) {
 					n = "<green>" + n + "</green>"
-				} else if !sc.Accepts(s.proto) {
+				} else if s.pp == nil && !sc.Accepts(s.proto) {
 					n += " <grey>(not on " + proxy.VersionName(s.proto) + " yet)</grey>"
 				}
 				names = append(names, n)
@@ -294,9 +340,23 @@ func (s *switchSession) handleCommand(line string) bool {
 				s.message("<red>Reload isn't available here.</red>")
 				return true
 			}
-			for _, line := range ReloadHook() {
-				s.message("<yellow>%s</yellow>", line)
+			target := ""
+			if len(fields) > 2 {
+				target = fields[2]
 			}
+			report := func() {
+				for _, line := range ReloadHook(target) {
+					s.message("<yellow>%s</yellow>", line)
+				}
+			}
+			if s.reply != nil { // a command run for someone else (a plugin's player): answer in the call
+				report()
+				break
+			}
+			// A plugin restart waits seconds for the plugin: answer when it is done, off this
+			// player's packet loop.
+			s.message("<yellow>Reloading...</yellow>")
+			go report()
 		case "broadcast":
 			if s.n.Listing == nil {
 				s.message("<red>There is no Friends-tab broadcast to switch.</red>")
@@ -329,14 +389,14 @@ func (s *switchSession) handleCommand(line string) bool {
 				return s.handleCommand("broadcast status")
 			}
 		default:
-			s.message("<red>Usage: /beacon [open|close|status|reload], /beacon broadcast [on|off|status] [world]</red>")
+			s.message("<red>Usage: /beacon [open|close|status], /beacon reload [plugins|<plugin>], /beacon broadcast [on|off|status] [world]</red>")
 		}
 		return true
 	case "broadcast":
 		if s.n.Listing == nil {
 			return false
 		}
-		if s.reply == nil && !s.isAdmin() { // a stand-in (RunBroadcast) was let through by the Java proxy
+		if s.player() && !s.isAdmin() { // a stand-in (RunBroadcast) was let through by the Java proxy
 			s.message("<red>You don't have permission to use this command.</red>")
 			return true
 		}

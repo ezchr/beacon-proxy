@@ -61,6 +61,11 @@ func (n *Network) NoteStaff(name, command string, java bool) {
 		}
 		return true
 	})
+	for _, p := range n.staffPluginPlayers(true) {
+		if java || !strings.EqualFold(p.Name, name) {
+			pluginMessage(p.XUID, "<grey><italic>[%s: %s]</italic></grey>", escapeTags(name), escapeTags(command))
+		}
+	}
 }
 
 // StaffNotesAfter returns the staff commands after seq and the newest seq.
