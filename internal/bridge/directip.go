@@ -223,9 +223,11 @@ func (p *serverListProvider) body(req *http.Request) []byte {
 	entry := p.entry(req.Context())
 	// A client that says which version it is gets its own when the relay serves it, so every
 	// supported version sees a compatible entry; the relay logs it into a server of that version.
-	if v, err := strconv.ParseInt(req.URL.Query().Get("protocol"), 10, 32); err == nil && proxy.Supported(int32(v)) {
+	if v, err := strconv.ParseInt(req.URL.Query().Get("protocol"), 10, 32); err == nil && (proxy.Supported(int32(v)) || OtherVersionsTaken()) {
 		entry.Protocol = int32(v)
-		entry.Version = proxy.VersionName(int32(v))
+		if proxy.Supported(int32(v)) {
+			entry.Version = proxy.VersionName(int32(v))
+		}
 	}
 	if h := pluginHooks(); h != nil {
 		e := h.ServerList(ListEntry{Name: entry.Name, Level: entry.Level, Players: entry.Players, MaxPlayers: entry.MaxPlayers})

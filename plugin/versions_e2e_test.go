@@ -1,0 +1,220 @@
+package plugin_test
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/df-mc/go-nethernet"
+	"github.com/ezchr/beacon-proxy/internal/bridge"
+	"github.com/ezchr/beacon-proxy/internal/plugins"
+	"github.com/ezchr/beacon-proxy/plugin"
+	"github.com/sandertv/gophertunnel/minecraft"
+	"github.com/sandertv/gophertunnel/minecraft/protocol"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+)
+
+// A player of a version Beacon doesn't speak, the whole way: a game over NetherNet saying it is
+// protocol 100, Beacon's front door, a plugin that takes other versions (a translator with nothing
+// to translate: its "old" version is today's under another number), and a game server behind Beacon.
+
+type oldProtocol struct{ minecraft.Protocol }
+
+func (oldProtocol) ID() int32   { return 100 }
+func (oldProtocol) Ver() string { return protocol.CurrentVersion }
+
+type listenNet struct {
+	l net.Listener
+}
+
+// checked passes on only connections that carry what a translator needs.
+type checked struct {
+	*plugin.VersionListener
+	log *slog.Logger
+}
+
+func (l checked) Accept() (net.Conn, error) {
+	c, err := l.VersionListener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	if v := c.(*plugin.VersionConn); v.Protocol != 100 || v.PublicKey() == nil || v.RemoteAddr().(*net.TCPAddr).IP == nil {
+		l.log.Error("a handed-over player is missing its version, key or address", "protocol", v.Protocol, "address", v.RemoteAddr())
+		_ = v.Close()
+		return nil, net.ErrClosed
+	}
+	return c, nil
+}
+
+func (listenNet) DialContext(context.Context, string) (net.Conn, error) { return nil, net.ErrClosed }
+func (listenNet) PingContext(context.Context, string) ([]byte, error)   { return nil, net.ErrClosed }
+func (n listenNet) Listen(string) (minecraft.NetworkListener, error) {
+	return n.l.(minecraft.NetworkListener), nil
+}
+
+func versionsPlugin(b *plugin.Beacon) error {
+	taken, err := b.TakeOtherVersions()
+	if err != nil {
+		return err
+	}
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	minecraft.RegisterNetwork("beacon-plugin-test", func(*slog.Logger) minecraft.Network { return openNet{b} })
+	minecraft.RegisterNetwork("beacon-versions-test", func(*slog.Logger) minecraft.Network { return listenNet{checked{taken, b.Log}} })
+	// AuthenticationDisabled is for the test's made-up player. A real plugin leaves it on.
+	l, err := minecraft.ListenConfig{AuthenticationDisabled: true, ErrorLog: slog.New(slog.NewTextHandler(os.Stderr, nil)),
+		AcceptedProtocols: []minecraft.Protocol{oldProtocol{minecraft.DefaultProtocol}}}.Listen("beacon-versions-test", "")
+	if err != nil {
+		return err
+	}
+	go func() {
+		for {
+			nc, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				c := nc.(*minecraft.Conn)
+				defer c.Close()
+				id := c.IdentityData()
+				d := minecraft.Dialer{IdentityData: id, ClientData: c.ClientData(), KeepXBLIdentityData: true, ClientLogin: true, ErrorLog: quiet}
+				ctx, cancel := context.WithTimeout(b.Context, 20*time.Second)
+				defer cancel()
+				out, err := d.DialContext(ctx, "beacon-plugin-test", "127.0.0.1:19132")
+				if err != nil {
+					b.Log.Error("into Beacon", "err", err)
+					return
+				}
+				defer out.Close()
+				if err := out.DoSpawnContext(ctx); err != nil {
+					b.Log.Error("spawn in Beacon", "err", err)
+					return
+				}
+				if err := c.StartGame(out.GameData()); err != nil {
+					b.Log.Error("spawn the player", "err", err)
+					return
+				}
+				go func() {
+					defer c.Close()
+					for {
+						pk, err := out.ReadPacket()
+						if err != nil {
+							return
+						}
+						if err := c.WritePacket(pk); err != nil {
+							return
+						}
+					}
+				}()
+				for {
+					pk, err := c.ReadPacket()
+					if err != nil {
+						return
+					}
+					if err := out.WritePacket(pk); err != nil {
+						return
+					}
+				}
+			}()
+		}
+	}()
+	return os.WriteFile("ready", nil, 0o644)
+}
+
+// gameNet is how the player's game reaches Beacon: NetherNet, with its login's key as the
+// connection's.
+type gameNet struct{ url string }
+
+func (n gameNet) DialContextIdentity(ctx context.Context, _, _ string, key *ecdsa.PrivateKey) (net.Conn, error) {
+	id, err := nethernet.ServerIdentity(key, "self")
+	if err != nil {
+		return nil, err
+	}
+	return bridge.DialNetherNetBackend(ctx, n.url, id, slog.New(slog.NewTextHandler(io.Discard, nil)))
+}
+func (gameNet) DialContext(context.Context, string) (net.Conn, error) { return nil, net.ErrClosed }
+func (gameNet) PingContext(context.Context, string) ([]byte, error)   { return nil, net.ErrClosed }
+func (gameNet) Listen(string) (minecraft.NetworkListener, error)      { return nil, net.ErrClosed }
+
+func TestOtherVersions(t *testing.T) {
+	t.Chdir(t.TempDir())
+	log := slog.New(slog.NewTextHandler(writer(func(p []byte) { t.Log(strings.TrimSpace(string(p))) }), nil))
+	addr := gameServer(t, "one")
+	n := &bridge.Network{Servers: []bridge.ServerConfig{{Name: "one", Address: addr, Transport: "raknet"}},
+		Default: "one", Try: []string{"one"}, Dir: t.TempDir(), Log: log, ForwardingSecret: []byte(strings.Repeat("s", 32))}
+	if err := n.Init(); err != nil {
+		t.Fatal(err)
+	}
+	n.FetchAllPacks()
+
+	dir := filepath.Join(t.TempDir(), "versions")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	self, _ := os.Executable()
+	manifest := fmt.Sprintf("name = \"versions\"\nversion = \"1\"\napi-version = 3\ncommand = [%q]\npermissions = [\"sign-logins\"]\n", self)
+	if err := os.WriteFile(filepath.Join(dir, plugins.ManifestFile), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := &plugins.Manager{Dir: filepath.Dir(dir), Host: host{n, log}, Log: log, StopTimeout: 3 * time.Second,
+		Configs: map[string]plugins.Config{"versions": {Enabled: true}}}
+	bridge.SetOtherVersions(m.OtherVersions)
+	defer bridge.SetOtherVersions(func() bridge.OtherVersionTaker { return nil })
+	ctx, cancel := context.WithCancel(context.Background())
+	m.Start(ctx)
+	defer func() { cancel(); m.Wait() }()
+	if !until(func() bool { _, err := os.Stat(filepath.Join(dir, "ready")); return err == nil }) {
+		t.Fatal("the plugin did not start")
+	}
+	if !bridge.OtherVersionsTaken() {
+		t.Fatal("nobody takes other versions")
+	}
+
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	door := free.Addr().String()
+	_ = free.Close()
+	if err := bridge.StartDirectIP(ctx, bridge.DirectIPConfig{KeyFile: "door.key", ListenAddress: door,
+		Protocol: protocol.CurrentProtocol, Version: protocol.CurrentVersion,
+		Relay: bridge.Config{Network: n, Log: log, DirectIP: true}, Log: log}); err != nil {
+		t.Fatal(err)
+	}
+	url := "http://" + door
+
+	minecraft.RegisterNetwork("beacon-game-test", func(*slog.Logger) minecraft.Network { return gameNet{url} })
+	dctx, dcancel := context.WithTimeout(ctx, 40*time.Second)
+	defer dcancel()
+	d := minecraft.Dialer{IdentityData: login.IdentityData{DisplayName: "Steve", XUID: testXUID, Identity: "6e327061-636b-3300-8000-000000000001"},
+		KeepXBLIdentityData: true, DisablePortFollowing: true, Protocol: oldProtocol{minecraft.DefaultProtocol}, ErrorLog: log}
+	c, err := d.DialContext(dctx, "beacon-game-test", "127.0.0.1:19132")
+	if err != nil {
+		t.Fatal("join:", err)
+	}
+	defer c.Close()
+	if err := c.DoSpawnContext(dctx); err != nil {
+		t.Fatal("spawn:", err)
+	}
+	if err := c.WritePacket(&packet.Text{TextType: packet.TextTypeChat, SourceName: "Steve", Message: "hello", XUID: testXUID}); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.SetReadDeadline(time.Now().Add(15 * time.Second))
+	for {
+		pk, err := c.ReadPacket()
+		if err != nil {
+			t.Fatal("waiting for the server's answer:", err)
+		}
+		if text, ok := pk.(*packet.Text); ok && text.Message == "server one heard hello" {
+			break
+		}
+	}
+}

@@ -200,6 +200,10 @@ func (p *plugin) serveConn(ctx context.Context, c net.Conn, secret string) {
 		p.openPlayer(ctx, c, br, hello, secret)
 		return
 	}
+	if err == nil && hello.Method == "versions.accept" {
+		p.acceptVersion(ctx, c, br, hello, secret)
+		return
+	}
 	if err == nil && hello.Method == "inspect.open" {
 		p.openInspect(ctx, c, br, hello, secret)
 		return

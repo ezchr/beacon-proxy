@@ -33,6 +33,9 @@ type plugin struct {
 
 	// pings are its player.open connections' round trips in ms (*atomic.Int64), by connection.
 	pings sync.Map
+	// incoming are players of other versions it has yet to take (chan acceptedConn), by id
+	// (versions.go).
+	incoming sync.Map
 
 	running atomic.Bool
 	runs    atomic.Int64  // runs started, for reload's check that the new run stayed up
@@ -42,6 +45,7 @@ type plugin struct {
 	cfg     Config
 	started Config   // what the current run was given
 	conn    *rpcConn // the authenticated connection of the current run, nil before hello
+	takes   *rpcConn // the connection that asked for other versions' players
 }
 
 func (p *plugin) manifest() Manifest {
@@ -348,6 +352,14 @@ func (p *plugin) handle(c *rpcConn, method string, params json.RawMessage) (any,
 		return p.handleBetween(c, method, params)
 	}
 	switch method {
+	case "versions.take":
+		if !p.has(PermSignLogins) {
+			return nil, &rpcError{Code: codeDenied, Message: "this plugin may not log players in (permission " + PermSignLogins + ")"}
+		}
+		p.mu.Lock()
+		p.takes = c
+		p.mu.Unlock()
+		return map[string]any{}, nil
 	case "backends.list":
 		return map[string]any{"backends": h.Backends()}, nil
 	case "login.sign":

@@ -98,6 +98,7 @@ type Beacon struct {
 	serves   map[string]func(*Request) (any, error)
 	onStop   []func()
 	conns    map[string]*PlayerConn
+	versions *VersionListener // set by TakeOtherVersions
 	lines    map[string]chan struct{} // the last event of each player, so that theirs stay in order
 }
 
@@ -326,6 +327,8 @@ func (b *Beacon) answer(method string, params json.RawMessage) (out any) {
 		return b.serveRoute(params)
 	case "player.transfer":
 		return b.transferConn(params)
+	case "player.incoming":
+		return b.incoming(params)
 	case "event.config":
 		var c struct {
 			Config json.RawMessage `json:"config"`

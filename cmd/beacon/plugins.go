@@ -71,6 +71,7 @@ func startPlugins(ctx context.Context, cfg FileConfig, log *slog.Logger) {
 	pluginManager.SetGroups(cfg.Permissions)
 	bridge.PluginPlayerActions = pluginManager
 	bridge.SetHooks(pluginManager)
+	bridge.SetOtherVersions(pluginManager.OtherVersions)
 	pluginManager.Start(ctx)
 }
 

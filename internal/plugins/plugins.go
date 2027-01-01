@@ -249,6 +249,8 @@ type Manager struct {
 	inspected  map[*inspection]bool
 	inspectors map[*inspectConn]bool
 
+	versionSeq atomic.Uint64 // players handed over (versions.go)
+
 	// routes are the plugins' control port routes (http.go).
 	routesMu sync.Mutex
 	routes   []route

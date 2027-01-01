@@ -103,6 +103,7 @@ test Steve pick 0          they press the first button of a menu
 | **Console, HTTP** | `b.Console("reload")`; `b.Handle` answers on the control port |
 | **Anticheats** | `OnLoginCheck`, `Inspect` (permission `inspect`) |
 | **Other games** | `OpenPlayer` lets in players that don't play Bedrock, as [Delta](https://github.com/ezchr/delta) does for Java (permission `sign-logins`) |
+| **Other game versions** | `TakeOtherVersions`, see below (permission `sign-logins`) |
 
 Events that decide something wait for you, a few seconds at most; then Beacon goes on without the plugin.
 With several plugins, the one with the higher `b.SetPriority` is asked first.
@@ -130,6 +131,19 @@ can send and read packets. The packet's identifier is the channel and must start
 takes these out on both sides: a player never sees one and can't fake one. With nobody on a server, it can't
 be reached this way; its machine can use the control port instead (`b.Handle`).
 
+### Players on other game versions
+
+Beacon tells a player of a version it doesn't speak that their game is outdated. A plugin can take them
+instead: `b.TakeOtherVersions()` returns a listener that gophertunnel can use as it is. Listen on it with
+the old versions in `ListenConfig.AcceptedProtocols` (for example from
+[go-multiversion](https://github.com/shawtymarco/go-multiversion)), and bring each player back in with
+`OpenPlayer`, passing their `RemoteAddr` as the address.
+
+**Leave Xbox Live authentication on:** Beacon has not read these players' logins. Its bot checks, Friends
+join check, datacenter block and per-address limits don't apply to them; bans and `OnLoginCheck` do.
+
+For old games to try joining at all, set `protocol = 0` under `[advanced]` in `beacon.toml`.
+
 ## Other languages
 
 Use `command = ["python3", "main.py"]` in place of `executable`. The program connects to
@@ -146,6 +160,9 @@ The answer has its `config` and `permissions`. After that:
 - **Requests:** `proxy.players`, `proxy.message` `{"xuid", "lines"}`, `proxy.connect` `{"xuid", "server"}`
   and so on.
 - **Commands:** `proxy.register_command`; Beacon asks `event.command_run`, answered with `{"lines": [...]}`.
+- **Other versions:** `versions.take`; for each `player.incoming` `{"connection", "protocol", "address", "key"}`
+  open a new connection whose first line is `versions.accept` `{"secret", "connection"}`. It then carries the
+  game's batches both ways, each after its length as 4 bytes, big-endian.
 - **The end:** stop on the `shutdown` notification or when the connection closes.
 
 The Go library is the reference: each function in [players.go](../plugin/players.go),

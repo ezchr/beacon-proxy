@@ -106,7 +106,7 @@ type tomlConfig struct {
 		NetherNetEncryption     bool   `toml:"nethernet-encryption"`
 		NetherNetUDPPort        int    `toml:"nethernet-udp-port"`
 		NetherNetIPv6           *bool  `toml:"nethernet-ipv6"`
-		Protocol                int32  `toml:"protocol"`
+		Protocol                *int32 `toml:"protocol"` // 0 is a value: every version may try
 		Version                 string `toml:"version"`
 		NetworkDir              string `toml:"network-dir"`
 		RejoinAddress           string `toml:"rejoin-address"`
@@ -161,8 +161,11 @@ func (t tomlConfig) fileConfig() (FileConfig, error) {
 	bridge.TrustSkins.Store(t.TrustSkins == nil || *t.TrustSkins) // applied at start and on every reload
 	cfg := defaultConfig()
 	cfg.Protocol, cfg.Version = protocol.CurrentProtocol, protocol.CurrentVersion
-	if t.Advanced.Protocol != 0 {
-		cfg.Protocol, cfg.Version = t.Advanced.Protocol, t.Advanced.Version
+	if v := t.Advanced.Protocol; v != nil {
+		cfg.Protocol = *v
+		if t.Advanced.Version != "" {
+			cfg.Version = t.Advanced.Version
+		}
 	}
 	if t.MOTD != "" {
 		cfg.WorldName = t.MOTD

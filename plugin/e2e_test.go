@@ -36,6 +36,10 @@ const testXUID = "2535000000000001"
 
 func TestMain(m *testing.M) {
 	if os.Getenv("BEACON_PLUGIN_ADDR") != "" {
+		if wd, err := os.Getwd(); err == nil && filepath.Base(wd) == "versions" {
+			plugin.Main(versionsPlugin)
+			return
+		}
 		if os.Getenv("PLUGIN_BENCH") != "" {
 			plugin.Main(benchPlugin)
 			return

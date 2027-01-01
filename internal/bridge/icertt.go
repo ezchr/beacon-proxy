@@ -18,6 +18,9 @@ import (
 // whose network ping is 10 ms. That is still the reading for RakNet players, and until the first
 // check is answered.
 func clientRoundTrip(r latencyReporter) time.Duration {
+	if c, ok := r.(*replayConn); ok {
+		r = c.Conn
+	}
 	if n, ok := r.(*nethernet.Conn); ok {
 		if d, ok := iceRoundTrip(n); ok {
 			return d

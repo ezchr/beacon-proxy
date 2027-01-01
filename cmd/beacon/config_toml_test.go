@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ezchr/beacon-proxy/internal/bridge"
+	"github.com/sandertv/gophertunnel/minecraft/protocol"
 )
 
 // inDir runs the test from a fresh directory, where beacon.toml/config.json are looked up.
@@ -143,5 +144,20 @@ sessions-per-ip = 3
 	_ = os.WriteFile(tomlConfigFile, []byte("ping-passthrough = \"sometimes\"\n[servers]\nlobby = \"127.0.0.1:1\"\n"), 0o644)
 	if _, err := loadBeaconConfig(); err == nil {
 		t.Fatal("bad ping-passthrough accepted")
+	}
+}
+
+// protocol = 0 is a value to advertise (every version may try), not "unset".
+func TestAdvertisedProtocolZero(t *testing.T) {
+	for line, want := range map[string]int32{"": protocol.CurrentProtocol, "protocol = 0": 0, "protocol = 100": 100} {
+		inDir(t)
+		_ = os.WriteFile(tomlConfigFile, []byte("[servers]\nlobby = \"http://127.0.0.1:19133\"\n[advanced]\n"+line+"\n"), 0o644)
+		cfg, err := loadBeaconConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Protocol != want || cfg.Version == "" {
+			t.Fatalf("%q: advertised %d %q, want %d", line, cfg.Protocol, cfg.Version, want)
+		}
 	}
 }

@@ -177,5 +177,5 @@ fake-player-drift = {{with .FakePlayerDrift}}{ min = {{.Min}}, max = {{.Max}}, m
 # library-logins = "refuse"       # logins that come from a bot library: "refuse", "log" or "off"
 # nethernet-encryption = false    # the game's encryption on top of the connection's own
 {{if .DisableClientEncryption}}disable-client-encryption = true{{else}}# disable-client-encryption = false   # leave it: it stops copied logins{{end}}
-# protocol = 0                    # with version = "1.26.60": show another game version
+# protocol = 0                    # let every game version try to join, for a plugin that takes older ones
 {{if .NetworkDir}}network-dir = {{q .NetworkDir}}{{else}}# network-dir = "network"         # where your servers' content and packs are kept{{end}}

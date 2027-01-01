@@ -186,7 +186,11 @@ func HandleConn(ctx context.Context, conn *nethernet.Conn, cfg Config) {
 	}
 	defer releasePending()
 
-	clientConn := proxy.NewProxyConn(conn, true)
+	clientPipe, handed := handOver(ctx, conn, releasePending, log)
+	if handed {
+		return
+	}
+	clientConn := proxy.NewProxyConn(clientPipe, true)
 	clientConn.SetAuthEnabled(true) // reject anyone not genuinely Xbox Live authenticated
 	clientConn.SetClientEncryption(!cfg.DisableClientEncryption)
 	clientConn.SetSkipEncryptionOnSecureTransport(!cfg.NetherNetEncryption)

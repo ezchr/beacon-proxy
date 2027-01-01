@@ -235,6 +235,12 @@ func handleNetwork(ctx context.Context, conn backendConn, isNetherNet bool, cfg 
 		return
 	}
 	defer releasePending()
+	if nc, ok := conn.(*nethernet.Conn); ok {
+		var handed bool
+		if conn, handed = handOver(ctx, nc, releasePending, log); handed {
+			return
+		}
+	}
 	client := proxy.NewProxyConn(conn, isNetherNet)
 	client.SetAuthEnabled(true)
 	client.SetClientEncryption(!cfg.DisableClientEncryption)
