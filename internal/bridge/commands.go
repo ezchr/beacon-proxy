@@ -3,6 +3,7 @@ package bridge
 import (
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ezchr/beacon-proxy/internal/proxy"
@@ -59,31 +60,6 @@ func (s *switchSession) injectCommands(raw, payload []byte) []byte {
 		// Behind a Java proxy, /server, /send and /glist are the proxy's (inprocess.go).
 		have["server"], have["send"], have["glist"] = true, true, true
 	}
-	// /geyser reaches Bedrock without its subcommands (Geyser registers it on Velocity as a plain
-	// command): give it the ones this player may use, so they are suggested.
-	for i, c := range pk.Commands {
-		if c.Name != "geyser" {
-			continue
-		}
-		subs := geyserPlayerSubcommands
-		if s.isAdmin() {
-			subs = append(append([]string(nil), subs...), geyserAdminSubcommands...)
-		}
-		e := protocol.CommandEnum{Type: "BeaconGeyser"}
-		for _, v := range subs {
-			idx := slices.Index(pk.EnumValues, v)
-			if idx < 0 {
-				idx = len(pk.EnumValues)
-				pk.EnumValues = append(pk.EnumValues, v)
-			}
-			e.ValueIndices = append(e.ValueIndices, uint32(idx))
-		}
-		pk.Enums = append(pk.Enums, e)
-		pk.Commands[i].Overloads = []protocol.CommandOverload{{Parameters: []protocol.CommandParameter{
-			{Name: "subcommand", Type: protocol.CommandArgValid | protocol.CommandArgEnum | uint32(len(pk.Enums)-1), Optional: true},
-		}}}
-		changed = true
-	}
 	enum := func(name string, values []string) uint32 {
 		e := protocol.CommandEnum{Type: name}
 		for _, v := range values {
@@ -94,48 +70,57 @@ func (s *switchSession) injectCommands(raw, payload []byte) []byte {
 			}
 			e.ValueIndices = append(e.ValueIndices, uint32(i))
 		}
+		// The client shows an enum's name in the hint, so names are words a player reads. Each name
+		// means one list of values: the same list is reused, another list gets a number.
+		for n := 2; ; n++ {
+			i := slices.IndexFunc(pk.Enums, func(o protocol.CommandEnum) bool { return o.Type == e.Type })
+			if i < 0 {
+				break
+			}
+			if slices.Equal(pk.Enums[i].ValueIndices, e.ValueIndices) {
+				return uint32(i)
+			}
+			e.Type = name + strconv.Itoa(n)
+		}
 		pk.Enums = append(pk.Enums, e)
 		return uint32(len(pk.Enums) - 1)
 	}
+	// /geyser reaches Bedrock without its subcommands (Geyser registers it on Velocity as a plain
+	// command): give it the ones this player may use, so they are suggested.
+	for i, c := range pk.Commands {
+		if c.Name != "geyser" {
+			continue
+		}
+		subs := geyserPlayerSubcommands
+		if s.isAdmin() {
+			subs = append(append([]string(nil), subs...), geyserAdminSubcommands...)
+		}
+		list := enum("Subcommand", subs)
+		pk.Commands[i].Overloads = []protocol.CommandOverload{{Parameters: []protocol.CommandParameter{
+			{Name: "subcommand", Type: protocol.CommandArgValid | protocol.CommandArgEnum | list, Optional: true},
+		}}}
+		changed = true
+	}
 	added := false
 	serverOverloads := func() []protocol.CommandOverload {
-		servers := enum("BeaconServer", s.n.serverNamesFor(s.id.XUID)) // closed servers only for their players
+		servers := nameList(&pk, "server", s.n.serverNamesFor(s.id.XUID)) // closed servers only for their players
 		return []protocol.CommandOverload{{Parameters: []protocol.CommandParameter{
-			{Name: "server", Type: protocol.CommandArgValid | protocol.CommandArgEnum | servers, Optional: true},
+			{Name: "server", Type: protocol.CommandArgValid | servers, Optional: true},
 		}}}
 	}
-	if !have["server"] {
-		pk.Commands = append(pk.Commands, protocol.Command{
+	// Behind a Java proxy /server is the proxy's. Otherwise the relay answers it itself, also where
+	// the server lists Velocity's, whose server names Bedrock can't ask for as Java clients do.
+	if !s.javaProxied() {
+		putCommand(&pk, protocol.Command{
 			Name: "server", Description: "Move to another server of this network", AliasesOffset: math.MaxUint32,
 			Overloads: serverOverloads(),
 		})
-		added = true
-	} else if !s.javaProxied() {
-		// A server behind Velocity already lists Velocity's /server, whose server names Java
-		// clients get as they type, which Bedrock can't: the relay answers /server itself, so its
-		// list of servers replaces Velocity's options.
-		for i, c := range pk.Commands {
-			if c.Name == "server" {
-				pk.Commands[i].Overloads = serverOverloads()
-				added = true
-			}
-		}
 	}
 	// /ping for everyone: the relay answers it (ping.go), so its form replaces a server's own.
-	pingDone := false
-	for i, c := range pk.Commands {
-		if c.Name == "ping" {
-			pk.Commands[i].Description = "Show your ping or another player's"
-			pk.Commands[i].Overloads = s.pingOverloads(enum)
-			pingDone = true
-		}
-	}
-	if !pingDone {
-		pk.Commands = append(pk.Commands, protocol.Command{
-			Name: "ping", Description: "Show your ping or another player's", AliasesOffset: math.MaxUint32,
-			Overloads: s.pingOverloads(enum),
-		})
-	}
+	putCommand(&pk, protocol.Command{
+		Name: "ping", Description: "Show your ping or another player's", AliasesOffset: math.MaxUint32,
+		Overloads: s.pingOverloads(),
+	})
 	added = true
 	if (s.isAdmin() || s.moderator()) && !have["glist"] { // moderators may see who is where
 		pk.Commands = append(pk.Commands, protocol.Command{
@@ -145,9 +130,8 @@ func (s *switchSession) injectCommands(raw, payload []byte) []byte {
 		added = true
 	}
 	if s.isAdmin() && !have["send"] {
-		groups := enum("BeaconSendGroup", []string{"all", "current"})
-		servers := enum("BeaconSendServer", s.n.ServerNames())
-		server := protocol.CommandParameter{Name: "server", Type: protocol.CommandArgValid | protocol.CommandArgEnum | servers}
+		groups := enum("Group", []string{"all", "current"})
+		server := protocol.CommandParameter{Name: "server", Type: protocol.CommandArgValid | nameList(&pk, "server", s.n.ServerNames())}
 		pk.Commands = append(pk.Commands, protocol.Command{
 			Name: "send", Description: "Move players to another server", AliasesOffset: math.MaxUint32,
 			Overloads: []protocol.CommandOverload{
@@ -161,55 +145,37 @@ func (s *switchSession) injectCommands(raw, payload []byte) []byte {
 	// A server may have a /beacon of its own: the relay answers /beacon, so its full form replaces the
 	// server's.
 	if s.isAdmin() {
-		names := []string{"open", "close", "status"}
+		// Each form of the command starts with its own list of words, so that after "reload" only
+		// reload's options are suggested and after "broadcast" only the broadcast's.
+		word := func(name string, optional bool, values ...string) protocol.CommandParameter {
+			return protocol.CommandParameter{Name: "action", Type: protocol.CommandArgValid | protocol.CommandArgEnum | enum(name, values), Optional: optional}
+		}
+		overloads := []protocol.CommandOverload{{Parameters: []protocol.CommandParameter{word("Action", true, "open", "close", "status")}}}
 		if ReloadHook != nil {
-			names = append([]string{"reload"}, names...)
-		}
-		// Every overload starts with the same enum of all the subcommands: a Bedrock client given
-		// overloads that start with different enums suggests from one of them only.
-		if s.n.Listing != nil {
-			names = append(names, "broadcast")
-		}
-		actions := enum("BeaconAction", names)
-		first := func(optional bool) protocol.CommandParameter {
-			return protocol.CommandParameter{Name: "action", Type: protocol.CommandArgValid | protocol.CommandArgEnum | actions, Optional: optional}
-		}
-		overloads := []protocol.CommandOverload{{Parameters: []protocol.CommandParameter{first(true)}}}
-		if targets := reloadTargets(); len(targets) > 0 {
 			// /beacon reload [plugins|<plugin>]
-			overloads = append(overloads, protocol.CommandOverload{Parameters: []protocol.CommandParameter{
-				first(false),
-				{Name: "plugins", Type: protocol.CommandArgValid | protocol.CommandArgEnum | enum("BeaconReloadTarget", append([]string{"plugins"}, targets...)), Optional: true},
-			}})
+			reload := []protocol.CommandParameter{word("Reload", false, "reload")}
+			if targets := reloadTargets(); len(targets) > 0 {
+				reload = append(reload, protocol.CommandParameter{Name: "plugins", Type: protocol.CommandArgValid | nameList(&pk, "plugin", append([]string{"plugins"}, targets...)), Optional: true})
+			}
+			overloads = append(overloads, protocol.CommandOverload{Parameters: reload})
 		}
 		if s.n.Listing != nil {
-			states := enum("BeaconBroadcast", []string{"on", "off", "status"})
-			worlds := enum("BeaconBroadcastWorld", s.n.Listing.Worlds())
+			states := enum("State", []string{"on", "off", "status"})
+			worlds := nameList(&pk, "world", s.n.Listing.Worlds())
 			overloads = append(overloads, protocol.CommandOverload{Parameters: []protocol.CommandParameter{
-				first(false),
+				word("Broadcast", false, "broadcast"),
 				{Name: "state", Type: protocol.CommandArgValid | protocol.CommandArgEnum | states, Optional: true},
-				{Name: "world", Type: protocol.CommandArgValid | protocol.CommandArgEnum | worlds, Optional: true},
+				{Name: "world", Type: protocol.CommandArgValid | worlds, Optional: true},
 			}})
 		}
-		beaconCmd := protocol.Command{
+		putCommand(&pk, protocol.Command{
 			Name: "beacon", Description: "Beacon Proxy: open or close to players, the Friends-tab broadcast, reload", AliasesOffset: math.MaxUint32,
 			Overloads: overloads,
-		}
-		replaced := false
-		for k, c := range pk.Commands {
-			if c.Name == "beacon" {
-				beaconCmd.AliasesOffset = c.AliasesOffset
-				pk.Commands[k] = beaconCmd
-				replaced = true
-			}
-		}
-		if !replaced {
-			pk.Commands = append(pk.Commands, beaconCmd)
-		}
+		})
 		added = true
 	}
 	if s.isAdmin() || s.moderator() {
-		s.injectModeration(&pk, enum)
+		s.injectModeration(&pk)
 		added = true
 	}
 	if h := pluginHooks(); h != nil {
@@ -234,6 +200,36 @@ func (s *switchSession) injectCommands(raw, payload []byte) []byte {
 		return raw
 	}
 	return encodePacket(&pk)
+}
+
+// putCommand puts a command in the list, in place of one of the same name. Nothing of the replaced
+// entry is kept: the client hides a command from players below its permission level, and its
+// aliases would lead to it.
+func putCommand(pk *packet.AvailableCommands, c protocol.Command) {
+	if i := slices.IndexFunc(pk.Commands, func(o protocol.Command) bool { return o.Name == c.Name }); i >= 0 {
+		pk.Commands[i] = c
+		return
+	}
+	pk.Commands = append(pk.Commands, c)
+}
+
+// nameList adds a list of names (players, servers, worlds, plugins) to a command list and returns
+// the type of a parameter that suggests them. It is a soft enum: the client shows a value of an
+// ordinary enum that has a capital letter in it as "default". Other names can still be typed.
+func nameList(pk *packet.AvailableCommands, name string, values []string) uint32 {
+	unique := name
+	for n := 2; ; n++ {
+		i := slices.IndexFunc(pk.DynamicEnums, func(e protocol.DynamicEnum) bool { return e.Type == unique })
+		if i < 0 {
+			break
+		}
+		if slices.Equal(pk.DynamicEnums[i].Values, values) {
+			return protocol.CommandArgSoftEnum | uint32(i)
+		}
+		unique = name + strconv.Itoa(n)
+	}
+	pk.DynamicEnums = append(pk.DynamicEnums, protocol.DynamicEnum{Type: unique, Values: values})
+	return protocol.CommandArgSoftEnum | uint32(len(pk.DynamicEnums)-1)
 }
 
 // ReloadHook reloads beacon.toml and the plugins and describes what changed (/beacon reload
@@ -261,7 +257,7 @@ func (s *switchSession) isAdmin() bool {
 
 // handleCommand runs a relay command and reports whether it was one (so it must not reach the server).
 func (s *switchSession) handleCommand(line string) bool {
-	fields := strings.Fields(strings.TrimPrefix(strings.TrimSpace(line), "/"))
+	fields := splitCommand(line)
 	if len(fields) == 0 {
 		return false
 	}
@@ -362,7 +358,8 @@ func (s *switchSession) handleCommand(line string) bool {
 				s.message("<red>There is no Friends-tab broadcast to switch.</red>")
 				return true
 			}
-			return s.handleCommand(strings.Join(fields[1:], " "))
+			_, rest, _ := strings.Cut(strings.TrimPrefix(strings.TrimSpace(line), "/"), " ") // its quotes kept
+			return s.handleCommand(strings.TrimSpace(rest))
 		case "open", "close":
 			s.n.Log.Info("network: opened or closed by a player", "player", s.id.DisplayName, "closed", sub == "close")
 			if sub == "close" {
@@ -406,7 +403,7 @@ func (s *switchSession) handleCommand(line string) bool {
 		}
 		world := ""
 		if len(fields) > 2 {
-			world = fields[2]
+			world = strings.Join(fields[2:], " ")
 		}
 		switch arg {
 		case "on", "off":

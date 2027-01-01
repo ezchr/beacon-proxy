@@ -23,7 +23,7 @@ A plugin runs with all of Beacon's rights on the machine. Only install ones you 
 ```
 mkdir hub && cd hub
 go mod init hub
-go get github.com/ezchr/beacon-proxy/plugin@main
+go get github.com/ezchr/beacon-proxy/plugin@latest
 ```
 
 `main.go`:
@@ -64,13 +64,20 @@ executable = "hub"
 permissions = ["proxy"]
 ```
 
-`go build -o plugins/hub/ .` (with your Beacon's path), put `plugin.toml` beside it, and it runs.
+Put both in your Beacon's `plugins/hub` folder and type `reload`:
+
+```
+go build -o /path/to/beacon/plugins/hub/ .
+cp plugin.toml /path/to/beacon/plugins/hub/
+```
+
 [`plugin/example`](../plugin/example) is a bigger one. Every function is described in the
 [`plugin` package](../plugin) (`go doc -all github.com/ezchr/beacon-proxy/plugin`).
 
 ### Trying it without the game
 
-`beacon -offline` runs only the plugins and signs in to nothing. In its console:
+`beacon -offline` runs only the plugins and signs in to nothing (in a new folder, start `beacon` once first:
+it writes `beacon.toml`). In its console:
 
 ```
 test servers               two empty servers, test1 and test2

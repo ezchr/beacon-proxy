@@ -97,12 +97,8 @@ func TestInjectModeration(t *testing.T) {
 	n.moderation().see("1", "Steve", "203.0.113.1")
 	n.Moderate("ban Steve")
 	s := &switchSession{n: n}
-	enums := map[string][]string{}
 	pk := &packet.AvailableCommands{}
-	s.injectModeration(pk, func(name string, values []string) uint32 {
-		enums[name] = values
-		return 0
-	})
+	s.injectModeration(pk)
 	names := map[string]bool{}
 	for _, c := range pk.Commands {
 		names[c.Name] = true
@@ -112,8 +108,9 @@ func TestInjectModeration(t *testing.T) {
 			t.Fatalf("no /%s in %v", want, names)
 		}
 	}
-	if !slices.Equal(enums["BeaconBanned"], []string{"Steve"}) {
-		t.Fatalf("/unban suggests %v", enums["BeaconBanned"])
+	// A soft enum: the client can't show an ordinary one's values that have capitals.
+	if len(pk.DynamicEnums) != 1 || !slices.Equal(pk.DynamicEnums[0].Values, []string{"Steve"}) {
+		t.Fatalf("/unban suggests %v", pk.DynamicEnums)
 	}
 }
 

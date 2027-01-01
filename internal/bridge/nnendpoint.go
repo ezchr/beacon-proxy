@@ -304,6 +304,11 @@ func NewClientIdentity(ctx context.Context, s *session.Session) (*nethernet.Iden
 	if err != nil {
 		return nil, fmt.Errorf("generate identity keypair: %w", err)
 	}
+	// Without an account (BEACON_LOCAL_ONLY) the identity is self-signed: a server takes it for the
+	// connection and decides about the player from the login.
+	if s == nil {
+		return nethernet.SelfSignedIdentity(key, "self")
+	}
 	token, err := s.MultiplayerToken(ctx, &key.PublicKey)
 	if err != nil {
 		return nil, fmt.Errorf("request multiplayer token: %w", err)

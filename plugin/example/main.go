@@ -1,7 +1,7 @@
 // Command example is a small Beacon plugin: /lobby and /servers, a welcome, a first server for each
 // edition, and a chat filter. Build it into Beacon's plugins folder next to its plugin.toml:
 //
-//	go build -o plugins/example/example ./plugin/example
+//	go build -o plugins/example/ ./plugin/example
 //	cp plugin/example/plugin.toml plugins/example/
 package main
 

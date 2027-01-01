@@ -93,6 +93,10 @@ type modStore struct {
 	// JavaStaff are the Java proxy's admins and moderators, as it reports them: java:<uuid> to
 	// "admin" or "moderator" (moderation_java.go). Kept while they are offline.
 	JavaStaff map[string]string `json:"java_staff,omitempty"`
+
+	// changed is called after a ban or mute is made or lifted: /unban and /unmute suggest the
+	// names in the command list, which has to be sent again.
+	changed func()
 }
 
 func newModStore(path string) *modStore {
@@ -194,7 +198,14 @@ func (m *modStore) put(list map[string]modEntry, key string, e modEntry) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	list[key] = e
+	m.listsChanged()
 	return m.saveLocked()
+}
+
+func (m *modStore) listsChanged() {
+	if m.changed != nil {
+		go m.changed() // it reads the lists, which are locked here
+	}
 }
 
 // remove takes an entry off a list, reporting whether it was there.
@@ -205,6 +216,7 @@ func (m *modStore) remove(list map[string]modEntry, key string) (bool, error) {
 		return false, nil
 	}
 	delete(list, key)
+	m.listsChanged()
 	return true, m.saveLocked()
 }
 
@@ -234,7 +246,9 @@ func (n *Network) moderation() *modStore {
 	if m, ok := modStores.Load(path); ok {
 		return m.(*modStore)
 	}
-	m, _ := modStores.LoadOrStore(path, newModStore(path))
+	store := newModStore(path)
+	store.changed = n.RefreshCommands
+	m, _ := modStores.LoadOrStore(path, store)
 	return m.(*modStore)
 }
 
@@ -847,8 +861,8 @@ func (s *switchSession) listMod(title string, list map[string]modEntry) {
 }
 
 // injectModeration adds the moderation commands to an admin's command list, in place of a server's
-// own of the same name. enum adds an enum and returns its index.
-func (s *switchSession) injectModeration(pk *packet.AvailableCommands, enum func(string, []string) uint32) {
+// own of the same name.
+func (s *switchSession) injectModeration(pk *packet.AvailableCommands) {
 	if moderationOff.Load() {
 		return
 	}
@@ -857,22 +871,15 @@ func (s *switchSession) injectModeration(pk *packet.AvailableCommands, enum func
 		if s.moderator() && !moderatorCommands[name] {
 			return // not theirs
 		}
-		for i, c := range pk.Commands {
-			if c.Name == name {
-				pk.Commands[i].Description, pk.Commands[i].Overloads = description, overloads
-				return
-			}
-		}
-		pk.Commands = append(pk.Commands, protocol.Command{Name: name, Description: description, AliasesOffset: 0xffffffff, Overloads: overloads})
+		putCommand(pk, protocol.Command{Name: name, Description: description, AliasesOffset: 0xffffffff, Overloads: overloads})
 	}
-	// target overloads: the names known, as suggestions, and any other name typed out.
-	target := func(enumName, param string, names []string, rest ...protocol.CommandParameter) []protocol.CommandOverload {
-		typed := protocol.CommandOverload{Parameters: append([]protocol.CommandParameter{{Name: param, Type: valid | protocol.CommandArgTypeString}}, rest...)}
-		if len(names) == 0 {
-			return []protocol.CommandOverload{typed}
+	// target is an argument that suggests the names known and takes any other typed out.
+	target := func(list, param string, names []string) []protocol.CommandOverload {
+		t := uint32(protocol.CommandArgTypeString)
+		if len(names) > 0 {
+			t = nameList(pk, list, names)
 		}
-		first := protocol.CommandParameter{Name: param, Type: valid | protocol.CommandArgEnum | enum(enumName, names)}
-		return []protocol.CommandOverload{{Parameters: append([]protocol.CommandParameter{first}, rest...)}, typed}
+		return []protocol.CommandOverload{{Parameters: []protocol.CommandParameter{{Name: param, Type: valid | t}}}}
 	}
 	rest := []protocol.CommandParameter{
 		{Name: "time", Type: valid | protocol.CommandArgTypeString, Optional: true},
@@ -902,9 +909,9 @@ func (s *switchSession) injectModeration(pk *packet.AvailableCommands, enum func
 	set("ban", "Ban a player from the whole network", player(rest...))
 	set("mute", "Mute a player on the whole network", player(rest...))
 	set("banip", "Ban a player's address from the whole network", player(rest...))
-	set("unban", "Lift a ban", target("BeaconBanned", "player", listed(m.Bans, false)))
-	set("unmute", "Lift a mute", target("BeaconMuted", "player", listed(m.Mutes, false)))
-	set("unbanip", "Lift an address ban", target("BeaconBannedIP", "address", listed(m.IPBans, true)))
+	set("unban", "Lift a ban", target("banned", "player", listed(m.Bans, false)))
+	set("unmute", "Lift a mute", target("muted", "player", listed(m.Mutes, false)))
+	set("unbanip", "Lift an address ban", target("bannedaddress", "address", listed(m.IPBans, true)))
 	set("kick", "Kick a player", player(protocol.CommandParameter{Name: "reason", Type: valid | protocol.CommandArgTypeRawText, Optional: true}))
 	set("banlist", "List the network's bans", []protocol.CommandOverload{{}})
 	set("mutelist", "List the network's mutes", []protocol.CommandOverload{{}})

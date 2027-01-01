@@ -52,6 +52,6 @@ require (
 	golang.org/x/time v0.16.0 // indirect
 )
 
-replace github.com/sandertv/gophertunnel => github.com/ezchr/gophertunnel v1.63.1-0.20270101085157-ece5a94b3259
+replace github.com/sandertv/gophertunnel => github.com/ezchr/gophertunnel v1.63.1-0.20270101100516-9b4d6c418602
 
 replace github.com/df-mc/go-nethernet => github.com/ezchr/go-nethernet v1.0.32

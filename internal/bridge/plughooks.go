@@ -317,9 +317,9 @@ func (s *switchSession) addPluginCommands(pk *packet.AvailableCommands, enum fun
 		if len(c.Aliases) > 0 {
 			cmd.AliasesOffset = enum(c.Name+"Aliases", append([]string{c.Name}, c.Aliases...))
 		}
-		for i, o := range c.Overloads {
+		for _, o := range c.Overloads {
 			var params []protocol.CommandParameter
-			for j, p := range o {
+			for _, p := range o {
 				t := uint32(protocol.CommandArgTypeString)
 				switch p.Type {
 				case "text":
@@ -333,10 +333,12 @@ func (s *switchSession) addPluginCommands(pk *packet.AvailableCommands, enum fun
 				case "bool":
 					t = protocol.CommandArgEnum | enum("Boolean", []string{"true", "false"})
 				case "server":
-					t = protocol.CommandArgEnum | enum("BeaconServer", s.n.serverNamesFor(s.id.XUID))
+					t = nameList(pk, "server", s.n.serverNamesFor(s.id.XUID))
 				case "enum":
-					if len(p.Options) > 0 {
-						t = protocol.CommandArgEnum | enum(fmt.Sprintf("Beacon_%s_%d_%d", c.Name, i, j), p.Options)
+					if plainWords(p.Options) {
+						t = protocol.CommandArgEnum | enum(enumTitle(p.Name), p.Options)
+					} else if len(p.Options) > 0 {
+						t = nameList(pk, enumTitle(p.Name), p.Options)
 					}
 				}
 				params = append(params, protocol.CommandParameter{Name: p.Name, Type: protocol.CommandArgValid | t, Optional: p.Optional})
@@ -354,6 +356,22 @@ func (s *switchSession) addPluginCommands(pk *packet.AvailableCommands, enum fun
 		added = true
 	}
 	return added
+}
+
+// enumTitle is the name a plugin's list of options shows in the hint: its parameter's.
+func enumTitle(param string) string {
+	if param == "" {
+		return "Option"
+	}
+	return strings.ToUpper(param[:1]) + param[1:]
+}
+
+// plainWords reports whether options can be an ordinary enum, which the client can't show with
+// capitals (nameList).
+func plainWords(options []string) bool {
+	return len(options) > 0 && !slices.ContainsFunc(options, func(o string) bool {
+		return o != strings.ToLower(o) || strings.Contains(o, " ")
+	})
 }
 
 // pluginOwns reports whether a plugin has the command a line starts with.

@@ -100,16 +100,13 @@ func (s *switchSession) pingCommand(args []string) bool {
 	return true
 }
 
-// pingOverloads are /ping's: online players' names as suggestions, then any target (a typed name
-// or an @ selector, which the client suggests), or nothing for your own.
-func (s *switchSession) pingOverloads(enum func(string, []string) uint32) []protocol.CommandOverload {
-	const valid = protocol.CommandArgValid
-	target := protocol.CommandOverload{Parameters: []protocol.CommandParameter{
-		{Name: "player", Type: valid | protocol.CommandArgTypeTarget, Optional: true},
-	}}
-	// The client suggests who is online for a target itself. A list of names sent here showed every
-	// name in the hint and kept the ones who had left since.
-	return []protocol.CommandOverload{target}
+// pingOverloads are /ping's: any target (a typed name or an @ selector, which the client suggests
+// along with who is online), or nothing for your own.
+func (s *switchSession) pingOverloads() []protocol.CommandOverload {
+	// A list of names sent here showed every name in the hint and kept the ones who had left since.
+	return []protocol.CommandOverload{{Parameters: []protocol.CommandParameter{
+		{Name: "player", Type: protocol.CommandArgValid | protocol.CommandArgTypeTarget, Optional: true},
+	}}}
 }
 
 // remoteServer reports whether a server's address is on another machine: its leg then counts in
