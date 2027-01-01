@@ -236,7 +236,8 @@ func pluginNetwork() *bridge.Network {
 		}
 		_ = os.MkdirAll(dir, 0o755) // Init makes it in a normal run: moderation.json goes there
 		n := &bridge.Network{Servers: servers, Default: cfg.DefaultServer, Try: cfg.Try, Dir: dir,
-			Admins: adminSet(cfg.Admins), Log: slog.Default(), ForwardingSecret: cfg.ForwardingSecret}
+			Admins: adminSet(cfg.Admins), Log: slog.Default(), ForwardingSecret: cfg.ForwardingSecret,
+			Identity: identityCacheFor(nil, slog.Default()).Identity}
 		// Players a plugin brings in go through the relay's code: the network
 		// must be a working one, with the servers' content and packs (servers it reaches without an
 		// Xbox account only: RakNet, TCP, or Endstone forwarding).

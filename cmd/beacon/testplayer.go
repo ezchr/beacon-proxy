@@ -153,7 +153,7 @@ func testJoin(name, server string) error {
 	defer cancel()
 	d := minecraft.Dialer{ClientLogin: true, KeepXBLIdentityData: true, ErrorLog: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		IdentityData: login.IdentityData{DisplayName: name, XUID: testXUID(name), Identity: uuid.NewSHA1(uuid.Nil, []byte(key)).String()},
-		ClientData: login.ClientData{DeviceModel: "Beacon test player", DeviceOS: protocol.DeviceWin10, SkinImageWidth: 64, SkinImageHeight: 64,
+		ClientData: login.ClientData{ArmSize: "wide", SkinColour: "#0", DeviceModel: "Beacon test player", DeviceOS: protocol.DeviceWin10, SkinImageWidth: 64, SkinImageHeight: 64,
 			SkinData: base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{90, 60, 30, 255}, 64*64))}}
 	c, err := d.DialContext(ctx, network, "127.0.0.1:19132")
 	if err != nil {
