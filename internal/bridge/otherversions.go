@@ -24,12 +24,22 @@ import (
 // OtherVersion is a connection handed to a plugin.
 type OtherVersion struct {
 	Protocol int32
+	// Origin is what Beacon knows of the connection, for when the player comes back (player.open).
+	Origin *Origin
 	Address  string // the player's ip, as ip:0; or what the connection calls itself
 	// Key is the key the connection proved (base64 DER), empty if it proved none. The login must
 	// carry the same one, or it was copied from someone else: the plugin checks, as Beacon would.
 	Key string
 	// Conn carries the game's batches: each Read of a batch with ReadPacket, each Write one batch.
 	Conn LocalBatches
+}
+
+// Origin is where a handed-over player really connected: when the plugin brings them back they are
+// checked as the Bedrock player they are (datacenter block, per-address limits, Friends join,
+// library login), not trusted as a plugin's player is.
+type Origin struct {
+	addr net.Addr
+	door Config
 }
 
 // LocalBatches is a player's connection as whole batches.
@@ -65,12 +75,12 @@ const loginTime = 20 * time.Second
 // handOver looks at a new client's first batch and, if a plugin takes its version, gives the plugin
 // the whole connection and serves it to its end (true). Otherwise the connection comes back with
 // that batch still to be read, and everything else it can do.
-func handOver(ctx context.Context, conn *nethernet.Conn, release func(), log *slog.Logger) (backendConn, bool) {
+func handOver(ctx context.Context, conn *nethernet.Conn, door Config, release func(), log *slog.Logger) (backendConn, bool) {
 	take := otherVersionTaker()
 	if take == nil {
 		return conn, false
 	}
-	first, handed := offer(ctx, conn, take, release, log)
+	first, handed := offer(ctx, conn, take, door, release, log)
 	if handed {
 		return nil, true
 	}
@@ -79,7 +89,7 @@ func handOver(ctx context.Context, conn *nethernet.Conn, release func(), log *sl
 
 // offer reads the first batch and hands the connection to take if it is of a version Beacon
 // doesn't speak. It returns the batch it read, nil if reading failed (the next read fails too).
-func offer(ctx context.Context, conn LocalBatches, take OtherVersionTaker, release func(), log *slog.Logger) ([]byte, bool) {
+func offer(ctx context.Context, conn LocalBatches, take OtherVersionTaker, door Config, release func(), log *slog.Logger) ([]byte, bool) {
 	first, err := conn.ReadPacket()
 	if err != nil {
 		return nil, false
@@ -101,7 +111,7 @@ func offer(ctx context.Context, conn LocalBatches, take OtherVersionTaker, relea
 			key = base64.StdEncoding.EncodeToString(der)
 		}
 	}
-	return first, take(ctx, OtherVersion{Protocol: version, Address: address, Key: key, Conn: &replayBatches{LocalBatches: conn, first: first}})
+	return first, take(ctx, OtherVersion{Protocol: version, Origin: &Origin{conn.RemoteAddr(), door}, Address: address, Key: key, Conn: &replayBatches{LocalBatches: conn, first: first}})
 }
 
 // clientVersion reads the protocol from a client's first batch: RequestNetworkSettings, or the

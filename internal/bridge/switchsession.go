@@ -237,7 +237,7 @@ func handleNetwork(ctx context.Context, conn backendConn, isNetherNet bool, cfg 
 	defer releasePending()
 	if nc, ok := conn.(*nethernet.Conn); ok {
 		var handed bool
-		if conn, handed = handOver(ctx, nc, releasePending, log); handed {
+		if conn, handed = handOver(ctx, nc, cfg, releasePending, log); handed {
 			return
 		}
 	}
@@ -269,6 +269,14 @@ func handleNetwork(ctx context.Context, conn backendConn, isNetherNet bool, cfg 
 	log.Info("player authenticated via xbox live", "xuid", id.XUID, "serverAddress", client.ClientData().ServerAddress)
 	logLoginSize(log, client.RawLoginPacket(), client.ClientData())
 	java := javaPlayerOf(conn) // a local player (inprocess.go)
+	// Who gets the checks on Bedrock players, and by which address: a game that connected here
+	// itself, now or before a plugin translated it (otherversions.go).
+	bedrock, remote := java == nil, conn.RemoteAddr()
+	if java != nil && java.Origin != nil {
+		o := java.Origin
+		bedrock, remote = true, o.addr
+		cfg.World, cfg.WorldPlayers, cfg.CheckNonce, cfg.DirectIP = o.door.World, o.door.WorldPlayers, o.door.CheckNonce, o.door.DirectIP
+	}
 	// Plugins look at every login first, other plugins' players included.
 	details := newLoginDetails(n, cfg, id, client.ClientData(), client.RawLoginPacket(), client.Protocol(), conn, java)
 	if msg, refused := checkLogin(details); refused {
@@ -276,13 +284,13 @@ func handleNetwork(ctx context.Context, conn backendConn, isNetherNet bool, cfg 
 		refuseClient(client, msg)
 		return
 	}
-	if java == nil && !worldNonceOK(cfg, id.XUID, id.DisplayName, client.ClientData(), conn.RemoteAddr().String(), log) {
+	if bedrock && !worldNonceOK(cfg, id.XUID, id.DisplayName, client.ClientData(), remote.String(), log) {
 		loginRefused(details, "world nonce refused")
 		_ = client.WritePacket(&packet.Disconnect{Message: nonceRefusal})
 		time.Sleep(time.Second)
 		return
 	}
-	if java == nil && !libraryLoginOK(id, client.ClientData(), conn.RemoteAddr(), !cfg.DirectIP, log) {
+	if bedrock && !libraryLoginOK(id, client.ClientData(), remote, !cfg.DirectIP, log) {
 		loginRefused(details, "a client library's default login")
 		_ = client.WritePacket(&packet.Disconnect{Message: libraryRefusal})
 		time.Sleep(time.Second)
@@ -297,7 +305,7 @@ func handleNetwork(ctx context.Context, conn backendConn, isNetherNet bool, cfg 
 	}
 	{
 		ip := ""
-		if _, _, addr, _ := dcVerdict(conn.RemoteAddr()); addr != nil {
+		if _, _, addr, _ := dcVerdict(remote); addr != nil {
 			ip = addr.String()
 		}
 		if msg, banned := n.refuseLogin(id.XUID, id.DisplayName, ip); banned && !(java != nil && java.JavaProxied) {
@@ -307,7 +315,7 @@ func handleNetwork(ctx context.Context, conn backendConn, isNetherNet bool, cfg 
 			return
 		}
 	}
-	if blocked, verdict, ip, kind := dcVerdict(conn.RemoteAddr()); java == nil {
+	if blocked, verdict, ip, kind := dcVerdict(remote); bedrock {
 		cd := client.ClientData()
 		logJoin(fmt.Sprintf("%s bedrock name=%s xuid=%s ip=%s route=%s device=%d version=%s title=%s %s",
 			time.Now().UTC().Format(time.RFC3339), id.DisplayName, id.XUID, ip, kind, int(cd.DeviceOS), cd.GameVersion, id.TitleID, verdict))
@@ -323,13 +331,13 @@ func handleNetwork(ctx context.Context, conn backendConn, isNetherNet bool, cfg 
 			return
 		}
 	}
-	if _, _, ip, _ := dcVerdict(conn.RemoteAddr()); ip != nil && java == nil && loginTooSoon(ip.String()) {
+	if _, _, ip, _ := dcVerdict(remote); ip != nil && bedrock && loginTooSoon(ip.String()) {
 		log.Info("join refused: login rate limit", "ip", ip)
 		_ = client.WritePacket(&packet.Disconnect{Message: loginTooFastMessage})
 		time.Sleep(time.Second)
 		return
 	}
-	if _, _, ip, _ := dcVerdict(conn.RemoteAddr()); ip != nil && java == nil {
+	if _, _, ip, _ := dcVerdict(remote); ip != nil && bedrock {
 		release, ok := holdSession(ip.String(), id.XUID)
 		if !ok {
 			log.Info("join refused: sessions per IP", "ip", ip)

@@ -36,6 +36,7 @@ type plugin struct {
 	// incoming are players of other versions it has yet to take (chan acceptedConn), by id
 	// (versions.go).
 	incoming sync.Map
+	origins  sync.Map // *bridge.Origin of those being served, by the same id
 
 	running atomic.Bool
 	runs    atomic.Int64  // runs started, for reload's check that the new run stayed up

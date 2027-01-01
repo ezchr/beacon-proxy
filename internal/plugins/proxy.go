@@ -256,6 +256,8 @@ func (p *plugin) openPlayer(ctx context.Context, c net.Conn, br *bufio.Reader, m
 		// Proxied: a Java proxy (Velocity) in front answers /server, /send and /glist, and
 		// checks bans and mutes.
 		Proxied bool `json:"proxied"`
+		// Incoming is the player.incoming connection this player is, translated (versions.go).
+		Incoming string `json:"incoming"`
 		// Connection is the plugin's own name for this connection. With one, Beacon asks the plugin
 		// to send the player to a server that speaks their own game (player.transfer).
 		Connection string `json:"connection"`
@@ -286,6 +288,9 @@ func (p *plugin) openPlayer(ctx context.Context, c net.Conn, br *bufio.Reader, m
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() }) // the plugin's run ended
 	defer stop()
 	lp := bridge.LocalPlayer{Server: a.Server, Name: a.Name, Address: a.Address, Edition: a.Edition, Plugin: p.name, JavaProxied: a.Proxied}
+	if o, ok := p.origins.Load(a.Incoming); ok {
+		lp.Origin, _ = o.(*bridge.Origin)
+	}
 	if a.Connection != "" {
 		ms := new(atomic.Int64)
 		p.pings.Store(a.Connection, ms)

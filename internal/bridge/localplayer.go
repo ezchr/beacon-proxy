@@ -31,6 +31,8 @@ type LocalPlayer struct {
 	Edition string
 	// Plugin is the plugin that opened the connection.
 	Plugin string
+	// Origin, when set, is a player of another game version coming back translated (otherversions.go).
+	Origin *Origin
 	// JavaProxied: the player came through a Java proxy (Velocity forwarding), which answers
 	// /server, /send and /glist itself and checks bans and mutes itself.
 	JavaProxied bool

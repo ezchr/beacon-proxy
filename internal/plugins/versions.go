@@ -59,6 +59,8 @@ func (m *Manager) OtherVersions() bridge.OtherVersionTaker {
 		id := "v" + strconv.FormatUint(m.versionSeq.Add(1), 10)
 		ch := make(chan acceptedConn, 1)
 		taker.incoming.Store(id, ch)
+		taker.origins.Store(id, v.Origin)
+		defer taker.origins.Delete(id)
 		rc.notify("player.incoming", fields{"connection": id, "protocol": v.Protocol, "address": v.Address, "key": v.Key})
 		wait := time.NewTimer(acceptTimeout)
 		defer wait.Stop()

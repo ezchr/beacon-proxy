@@ -186,7 +186,7 @@ func HandleConn(ctx context.Context, conn *nethernet.Conn, cfg Config) {
 	}
 	defer releasePending()
 
-	clientPipe, handed := handOver(ctx, conn, releasePending, log)
+	clientPipe, handed := handOver(ctx, conn, cfg, releasePending, log)
 	if handed {
 		return
 	}

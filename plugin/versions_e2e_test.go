@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,6 +33,16 @@ type oldProtocol struct{ minecraft.Protocol }
 func (oldProtocol) ID() int32   { return 100 }
 func (oldProtocol) Ver() string { return protocol.CurrentVersion }
 
+// backNet brings a translated player back, naming the connection they came on.
+type backNet struct {
+	openNet
+	from net.Addr
+}
+
+func (n backNet) DialContext(ctx context.Context, _ string) (net.Conn, error) {
+	return n.b.OpenPlayer(ctx, plugin.PlayerLogin{Name: "Steve", From: n.from, Transfer: func(string) error { return nil }})
+}
+
 type listenNet struct {
 	l net.Listener
 }
@@ -47,7 +58,7 @@ func (l checked) Accept() (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	if v := c.(*plugin.VersionConn); v.Protocol != 100 || v.PublicKey() == nil || v.RemoteAddr().(*net.TCPAddr).IP == nil {
+	if v := c.(*plugin.VersionConn); v.Protocol != 100 || v.PublicKey() == nil || strings.HasPrefix(v.RemoteAddr().String(), ":") {
 		l.log.Error("a handed-over player is missing its version, key or address", "protocol", v.Protocol, "address", v.RemoteAddr())
 		_ = v.Close()
 		return nil, net.ErrClosed
@@ -67,7 +78,6 @@ func versionsPlugin(b *plugin.Beacon) error {
 		return err
 	}
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
-	minecraft.RegisterNetwork("beacon-plugin-test", func(*slog.Logger) minecraft.Network { return openNet{b} })
 	minecraft.RegisterNetwork("beacon-versions-test", func(*slog.Logger) minecraft.Network { return listenNet{checked{taken, b.Log}} })
 	// AuthenticationDisabled is for the test's made-up player. A real plugin leaves it on.
 	l, err := minecraft.ListenConfig{AuthenticationDisabled: true, ErrorLog: slog.New(slog.NewTextHandler(os.Stderr, nil)),
@@ -88,7 +98,9 @@ func versionsPlugin(b *plugin.Beacon) error {
 				d := minecraft.Dialer{IdentityData: id, ClientData: c.ClientData(), KeepXBLIdentityData: true, ClientLogin: true, ErrorLog: quiet}
 				ctx, cancel := context.WithTimeout(b.Context, 20*time.Second)
 				defer cancel()
-				out, err := d.DialContext(ctx, "beacon-plugin-test", "127.0.0.1:19132")
+				back := "beacon-back-" + c.RemoteAddr().String()
+				minecraft.RegisterNetwork(back, func(*slog.Logger) minecraft.Network { return backNet{openNet{b}, c.RemoteAddr()} })
+				out, err := d.DialContext(ctx, back, "127.0.0.1:19132")
 				if err != nil {
 					b.Log.Error("into Beacon", "err", err)
 					return
@@ -184,9 +196,12 @@ func TestOtherVersions(t *testing.T) {
 	}
 	door := free.Addr().String()
 	_ = free.Close()
+	// A Friends-style door: the join check must run for the translated player too.
+	var checked atomic.Bool
+	joinCheck := func(xuid, _ string) bool { checked.Store(true); return xuid == testXUID }
 	if err := bridge.StartDirectIP(ctx, bridge.DirectIPConfig{KeyFile: "door.key", ListenAddress: door,
 		Protocol: protocol.CurrentProtocol, Version: protocol.CurrentVersion,
-		Relay: bridge.Config{Network: n, Log: log, DirectIP: true}, Log: log}); err != nil {
+		Relay: bridge.Config{Network: n, Log: log, CheckNonce: joinCheck}, Log: log}); err != nil {
 		t.Fatal(err)
 	}
 	url := "http://" + door
@@ -216,5 +231,8 @@ func TestOtherVersions(t *testing.T) {
 		if text, ok := pk.(*packet.Text); ok && text.Message == "server one heard hello" {
 			break
 		}
+	}
+	if !checked.Load() {
+		t.Error("the translated player skipped the door's join check")
 	}
 }

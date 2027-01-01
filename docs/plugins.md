@@ -137,10 +137,10 @@ Beacon tells a player of a version it doesn't speak that their game is outdated.
 instead: `b.TakeOtherVersions()` returns a listener that gophertunnel can use as it is. Listen on it with
 the old versions in `ListenConfig.AcceptedProtocols` (for example from
 [go-multiversion](https://github.com/shawtymarco/go-multiversion)), and bring each player back in with
-`OpenPlayer`, passing their `RemoteAddr` as the address.
+`OpenPlayer`, with their `RemoteAddr` as `From` and their client data passed on. Beacon then checks them
+like any Bedrock player (datacenter block, per-address limits, Friends join check, bot logins, bans).
 
-**Leave Xbox Live authentication on:** Beacon has not read these players' logins. Its bot checks, Friends
-join check, datacenter block and per-address limits don't apply to them; bans and `OnLoginCheck` do.
+**Leave Xbox Live authentication on:** Beacon has not checked these players' sign-in, your listener does.
 
 For old games to try joining at all, set `protocol = 0` under `[advanced]` in `beacon.toml`.
 
@@ -161,7 +161,7 @@ The answer has its `config` and `permissions`. After that:
   and so on.
 - **Commands:** `proxy.register_command`; Beacon asks `event.command_run`, answered with `{"lines": [...]}`.
 - **Other versions:** `versions.take`; for each `player.incoming` `{"connection", "protocol", "address", "key"}`
-  open a new connection whose first line is `versions.accept` `{"secret", "connection"}`. It then carries the
+  (bring them back with `player.open` and `"incoming"`: that `connection`) open a new connection whose first line is `versions.accept` `{"secret", "connection"}`. It then carries the
   game's batches both ways, each after its length as 4 bytes, big-endian.
 - **The end:** stop on the `shutdown` notification or when the connection closes.
 

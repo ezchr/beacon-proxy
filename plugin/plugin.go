@@ -402,6 +402,10 @@ type PlayerLogin struct {
 	Name, Address string
 	// Server is the server they asked for, "" for the usual one.
 	Server string
+	// From is the RemoteAddr of the connection TakeOtherVersions gave, when this is that player
+	// translated: Beacon then checks them as the Bedrock player they are, and fills in Address and
+	// Edition.
+	From net.Addr
 	// Edition is the game they play, "java" if left out.
 	Edition string
 	// Proxied: a Java proxy (Velocity) in front answers /server, /send and /glist, and checks bans.
@@ -436,6 +440,15 @@ func (b *Beacon) OpenPlayer(ctx context.Context, p PlayerLogin) (*PlayerConn, er
 	}
 	pc := &PlayerConn{Conn: c, b: b, r: bufio.NewReaderSize(c, 64<<10), transfer: p.Transfer}
 	a := map[string]any{"secret": b.secret, "name": p.Name, "address": p.Address, "server": p.Server, "edition": p.Edition, "proxied": p.Proxied}
+	if from, ok := p.From.(*playerAddr); ok {
+		a["incoming"] = from.incoming
+		if p.Address == "" {
+			a["address"] = from.String()
+		}
+		if p.Edition == "" {
+			a["edition"] = "bedrock"
+		}
+	}
 	if p.Transfer != nil {
 		pc.id = "c" + strconv.FormatUint(b.seq.Add(1), 10)
 		a["connection"] = pc.id

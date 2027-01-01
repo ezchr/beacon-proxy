@@ -15,7 +15,7 @@ import (
 
 // VersionListener gives the players of game versions Beacon doesn't speak. Each connection is the
 // player's own, before anything was answered: do the whole login on it, translate, and bring the
-// player back in with OpenPlayer.
+// player back in with OpenPlayer, with their RemoteAddr as PlayerLogin.From.
 //
 // It is a listener gophertunnel can use as it is: register a network whose Listen returns it, and
 // listen on that network with the old versions in ListenConfig.AcceptedProtocols. Leave Xbox Live
@@ -68,11 +68,18 @@ type VersionConn struct {
 	*PlayerConn
 	// Protocol is the game version the player's first message named.
 	Protocol int32
-	remote   net.Addr
+	remote   *playerAddr
 	key      *ecdsa.PublicKey
 }
 
-// RemoteAddr is the player's address.
+// playerAddr is a handed-over player's address. It remembers which connection it was, and
+// gophertunnel hands it on as its connection's RemoteAddr.
+type playerAddr struct {
+	net.TCPAddr
+	incoming string
+}
+
+// RemoteAddr is the player's address: pass it as PlayerLogin.From when bringing them back.
 func (c *VersionConn) RemoteAddr() net.Addr { return c.remote }
 
 // PublicKey is the key the player's connection proved, nil if none: a login with another one was
@@ -132,9 +139,9 @@ func (l *VersionListener) open(a incomingPlayer) {
 		return
 	}
 	_ = c.SetDeadline(time.Time{})
-	vc := &VersionConn{PlayerConn: pc, Protocol: a.Protocol, remote: &net.TCPAddr{}}
+	vc := &VersionConn{PlayerConn: pc, Protocol: a.Protocol, remote: &playerAddr{incoming: a.Connection}}
 	if ap, err := netip.ParseAddrPort(a.Address); err == nil {
-		vc.remote = net.TCPAddrFromAddrPort(ap)
+		vc.remote.TCPAddr = *net.TCPAddrFromAddrPort(ap)
 	}
 	if der, err := base64.StdEncoding.DecodeString(a.Key); err == nil && len(der) > 0 {
 		if k, err := x509.ParsePKIXPublicKey(der); err == nil {
