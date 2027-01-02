@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -58,7 +59,7 @@ func (l checked) Accept() (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	if v := c.(*plugin.VersionConn); v.Protocol != 100 || v.PublicKey() == nil || strings.HasPrefix(v.RemoteAddr().String(), ":") {
+	if v := c.(*plugin.VersionConn); v.Protocol != 100 || strings.HasPrefix(v.RemoteAddr().String(), ":") {
 		l.log.Error("a handed-over player is missing its version, key or address", "protocol", v.Protocol, "address", v.RemoteAddr())
 		_ = v.Close()
 		return nil, net.ErrClosed
@@ -143,18 +144,38 @@ func versionsPlugin(b *plugin.Beacon) error {
 
 // gameNet is how the player's game reaches Beacon: NetherNet, with its login's key as the
 // connection's.
-type gameNet struct{ url string }
+type gameNet struct {
+	url string
+	// anonymous is a game too old to send an identity with its connection.
+	anonymous bool
+}
 
 func (n gameNet) DialContextIdentity(ctx context.Context, _, _ string, key *ecdsa.PrivateKey) (net.Conn, error) {
-	id, err := nethernet.ServerIdentity(key, "self")
-	if err != nil {
-		return nil, err
+	var id *nethernet.Identity
+	if !n.anonymous {
+		var err error
+		if id, err = nethernet.ServerIdentity(key, "self"); err != nil {
+			return nil, err
+		}
 	}
 	return bridge.DialNetherNetBackend(ctx, n.url, id, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 func (gameNet) DialContext(context.Context, string) (net.Conn, error) { return nil, net.ErrClosed }
 func (gameNet) PingContext(context.Context, string) ([]byte, error)   { return nil, net.ErrClosed }
 func (gameNet) Listen(string) (minecraft.NetworkListener, error)      { return nil, net.ErrClosed }
+
+// portOf is the door's port number: NetherNet and RakNet share that UDP port in this test.
+func portOf(t *testing.T, door string) int {
+	_, port, err := net.SplitHostPort(door)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := strconv.Atoi(port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
 
 func TestOtherVersions(t *testing.T) {
 	t.Chdir(t.TempDir())
@@ -201,36 +222,67 @@ func TestOtherVersions(t *testing.T) {
 	joinCheck := func(xuid, _ string) bool { checked.Store(true); return xuid == testXUID }
 	if err := bridge.StartDirectIP(ctx, bridge.DirectIPConfig{KeyFile: "door.key", ListenAddress: door,
 		Protocol: protocol.CurrentProtocol, Version: protocol.CurrentVersion,
-		Relay: bridge.Config{Network: n, Log: log, CheckNonce: joinCheck}, Log: log}); err != nil {
+		Relay: bridge.Config{Network: n, Log: log, CheckNonce: joinCheck, NetherNetUDPPort: portOf(t, door)}, Log: log}); err != nil {
 		t.Fatal(err)
 	}
 	url := "http://" + door
-
-	minecraft.RegisterNetwork("beacon-game-test", func(*slog.Logger) minecraft.Network { return gameNet{url} })
-	dctx, dcancel := context.WithTimeout(ctx, 40*time.Second)
-	defer dcancel()
-	d := minecraft.Dialer{IdentityData: login.IdentityData{DisplayName: "Steve", XUID: testXUID, Identity: "6e327061-636b-3300-8000-000000000001"},
-		KeepXBLIdentityData: true, DisablePortFollowing: true, Protocol: oldProtocol{minecraft.DefaultProtocol}, ErrorLog: log}
-	c, err := d.DialContext(dctx, "beacon-game-test", "127.0.0.1:19132")
-	if err != nil {
-		t.Fatal("join:", err)
-	}
-	defer c.Close()
-	if err := c.DoSpawnContext(dctx); err != nil {
-		t.Fatal("spawn:", err)
-	}
-	if err := c.WritePacket(&packet.Text{TextType: packet.TextTypeChat, SourceName: "Steve", Message: "hello", XUID: testXUID}); err != nil {
+	// RakNet on the same port, which NetherNet is played over too.
+	udpPort := portOf(t, door)
+	rak := bridge.DirectIPConfig{ListenAddress: door, Protocol: protocol.CurrentProtocol, Version: protocol.CurrentVersion,
+		Relay: bridge.Config{Network: n, Log: log, CheckNonce: joinCheck, NetherNetUDPPort: udpPort}, Log: log}
+	if err := bridge.StartRakNet(ctx, rak); err != nil {
 		t.Fatal(err)
 	}
-	_ = c.SetReadDeadline(time.Now().Add(15 * time.Second))
-	for {
-		pk, err := c.ReadPacket()
+
+	join := func(name string, anonymous bool, version minecraft.Protocol, overRakNet ...bool) error {
+		network := "beacon-game-test-" + name
+		minecraft.RegisterNetwork(network, func(*slog.Logger) minecraft.Network { return gameNet{url, anonymous} })
+		dctx, dcancel := context.WithTimeout(ctx, 20*time.Second)
+		defer dcancel()
+		d := minecraft.Dialer{IdentityData: login.IdentityData{DisplayName: "Steve", XUID: testXUID, Identity: "6e327061-636b-3300-8000-000000000001"},
+			KeepXBLIdentityData: true, DisablePortFollowing: true, Protocol: version, ErrorLog: log}
+		address := "127.0.0.1:19132"
+		if len(overRakNet) > 0 {
+			network, address = "raknet", door
+		}
+		c, err := d.DialContext(dctx, network, address)
 		if err != nil {
-			t.Fatal("waiting for the server's answer:", err)
+			return fmt.Errorf("join: %w", err)
 		}
-		if text, ok := pk.(*packet.Text); ok && text.Message == "server one heard hello" {
-			break
+		defer c.Close()
+		if err := c.DoSpawnContext(dctx); err != nil {
+			return fmt.Errorf("spawn: %w", err)
 		}
+		if err := c.WritePacket(&packet.Text{TextType: packet.TextTypeChat, SourceName: "Steve", Message: "hello " + name, XUID: testXUID}); err != nil {
+			return err
+		}
+		_ = c.SetReadDeadline(time.Now().Add(15 * time.Second))
+		for {
+			pk, err := c.ReadPacket()
+			if err != nil {
+				return fmt.Errorf("waiting for the server's answer: %w", err)
+			}
+			if text, ok := pk.(*packet.Text); ok && text.Message == "server one heard hello "+name {
+				return nil
+			}
+		}
+	}
+	old := oldProtocol{minecraft.DefaultProtocol}
+	if err := join("identity", false, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := join("anonymous", true, old); err != nil {
+		t.Fatal("without an identity:", err)
+	}
+	if err := join("current-anonymous", true, minecraft.DefaultProtocol); err == nil {
+		t.Fatal("a current game without an identity was let in")
+	}
+	if err := join("raknet-old", false, old, true); err != nil {
+		t.Fatal("an old game over RakNet:", err)
+	}
+	// A current game over RakNet is Beacon's own, and its login is checked as ever: a made-up one is refused.
+	if err := join("raknet-current", false, minecraft.DefaultProtocol, true); err == nil || !strings.Contains(err.Error(), "verify") {
+		t.Fatal("a current game with a made-up login over RakNet:", err)
 	}
 	if !checked.Load() {
 		t.Error("the translated player skipped the door's join check")

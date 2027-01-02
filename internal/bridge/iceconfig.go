@@ -45,15 +45,20 @@ func netherNetSettingsWith(settings *webrtc.SettingEngine, cfg Config, loopback 
 	defer sharedMuxMu.Unlock()
 	mux, ok := sharedMuxes[key]
 	if !ok {
-		opts := []ice.UDPMuxFromPortOption{ice.UDPMuxFromPortWithNetworks(iceNetworks...)}
-		if loopback {
-			opts = append(opts, ice.UDPMuxFromPortWithLoopback())
-		}
-		m, err := ice.NewMultiUDPMuxFromPort(cfg.NetherNetUDPPort, opts...)
+		// Its sockets may carry RakNet too (udpshare.go).
+		port, err := openSharedPort(cfg.NetherNetUDPPort, cfg.NetherNetIPv6)
 		if err != nil {
 			return fmt.Errorf("listen on nethernet udp port %d: %w", cfg.NetherNetUDPPort, err)
 		}
-		mux = m
+		var muxes []ice.UDPMux
+		for _, s := range port.sockets {
+			if s.loopback && !loopback {
+				continue
+			}
+			s.claimed.Store(true)
+			muxes = append(muxes, ice.NewUDPMuxDefault(ice.UDPMuxParams{UDPConn: s}))
+		}
+		mux = ice.NewMultiUDPMuxDefault(muxes...)
 		sharedMuxes[key] = mux
 	}
 	settings.SetICEUDPMux(mux)

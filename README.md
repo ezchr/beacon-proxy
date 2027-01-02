@@ -7,7 +7,8 @@ A proxy for Minecraft: Bedrock Edition, like Velocity is for Java. It sits in fr
 - **lets players join by IP**.
 
 It works with Bedrock Dedicated Server (BDS), Endstone, Dragonfly, Geyser and other servers, on Minecraft
-**1.26.70**. Servers and players must be on that version.
+**1.26.70**. Servers must be on that version, and players too unless you add
+[a plugin for older ones](https://github.com/ezchr/beacon-multiversion).
 
 ## Setup
 

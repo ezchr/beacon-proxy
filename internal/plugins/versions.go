@@ -61,7 +61,7 @@ func (m *Manager) OtherVersions() bridge.OtherVersionTaker {
 		taker.incoming.Store(id, ch)
 		taker.origins.Store(id, v.Origin)
 		defer taker.origins.Delete(id)
-		rc.notify("player.incoming", fields{"connection": id, "protocol": v.Protocol, "address": v.Address, "key": v.Key})
+		rc.notify("player.incoming", fields{"connection": id, "protocol": v.Protocol, "address": v.Address, "key": v.Key, "raknet": v.RakNet})
 		wait := time.NewTimer(acceptTimeout)
 		defer wait.Stop()
 		var a acceptedConn

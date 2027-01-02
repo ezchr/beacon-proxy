@@ -18,6 +18,7 @@ import (
 	"github.com/ezchr/beacon-proxy/internal/proxy"
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/google/uuid"
+	"github.com/sandertv/go-raknet"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
@@ -235,9 +236,10 @@ func handleNetwork(ctx context.Context, conn backendConn, isNetherNet bool, cfg 
 		return
 	}
 	defer releasePending()
-	if nc, ok := conn.(*nethernet.Conn); ok {
+	switch conn.(type) {
+	case *nethernet.Conn, *raknet.Conn: // a game itself, not a plugin's player
 		var handed bool
-		if conn, handed = handOver(ctx, nc, cfg, releasePending, log); handed {
+		if conn, handed = handOver(ctx, conn, cfg, releasePending, log); handed {
 			return
 		}
 	}

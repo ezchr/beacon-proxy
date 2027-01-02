@@ -84,7 +84,8 @@ type SessionCustomProperties struct {
 	RakNetGUID              string            `json:"rakNetGUID"`
 	WorldName               string            `json:"worldName"`
 	WorldType               string            `json:"worldType"`
-	Protocol                int               `json:"protocol"`
+	// Protocol 0 is left out: a game takes 0 for an old host, and a missing one for any version.
+	Protocol                int               `json:"protocol,omitempty"`
 	Version                 string            `json:"version"`
 	IsEditorWorld           bool              `json:"isEditorWorld"`
 	IsHardcore              bool              `json:"isHardcore"`

@@ -134,7 +134,8 @@ be reached this way; its machine can use the control port instead (`b.Handle`).
 ### Players on other game versions
 
 Beacon tells a player of a version it doesn't speak that their game is outdated. A plugin can take them
-instead: `b.TakeOtherVersions()` returns a listener that gophertunnel can use as it is. Listen on it with
+instead ([beacon-multiversion](https://github.com/ezchr/beacon-multiversion) is a ready one):
+`b.TakeOtherVersions()` returns a listener that gophertunnel can use as it is. Listen on it with
 the old versions in `ListenConfig.AcceptedProtocols` (for example from
 [go-multiversion](https://github.com/shawtymarco/go-multiversion)), and bring each player back in with
 `OpenPlayer`, with their `RemoteAddr` as `From` and their client data passed on. Beacon then checks them
@@ -142,7 +143,11 @@ like any Bedrock player (datacenter block, per-address limits, Friends join chec
 
 **Leave Xbox Live authentication on:** Beacon has not checked these players' sign-in, your listener does.
 
-For old games to try joining at all, set `protocol = 0` under `[advanced]` in `beacon.toml`.
+For old games to try joining from the Friends tab, set `protocol = 0` under `[advanced]` in `beacon.toml`.
+
+Older games, such as 1.26.20, join by address over RakNet instead. While a plugin takes other versions,
+Beacon answers RakNet on UDP at the `bind` port, so open that port. It can be the same one as
+`nethernet-udp-port`.
 
 ## Other languages
 
@@ -160,9 +165,11 @@ The answer has its `config` and `permissions`. After that:
 - **Requests:** `proxy.players`, `proxy.message` `{"xuid", "lines"}`, `proxy.connect` `{"xuid", "server"}`
   and so on.
 - **Commands:** `proxy.register_command`; Beacon asks `event.command_run`, answered with `{"lines": [...]}`.
-- **Other versions:** `versions.take`; for each `player.incoming` `{"connection", "protocol", "address", "key"}`
+- **Other versions:** `versions.take`; for each `player.incoming` `{"connection", "protocol", "address", "key", "raknet"}`
   (bring them back with `player.open` and `"incoming"`: that `connection`) open a new connection whose first line is `versions.accept` `{"secret", "connection"}`. It then carries the
-  game's batches both ways, each after its length as 4 bytes, big-endian.
+  game's batches both ways, each after its length as 4 bytes, big-endian. With `raknet` true the batches
+  start with `0xfe` and the login must turn on the game's encryption; otherwise they have no header and no
+  encryption.
 - **The end:** stop on the `shutdown` notification or when the connection closes.
 
 The Go library is the reference: each function in [players.go](../plugin/players.go),

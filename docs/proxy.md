@@ -17,6 +17,7 @@ Open these on Beacon's machine:
 
 - **TCP 19132** (`bind`) for joining by IP. Bedrock's new connection starts over TCP, so UDP alone isn't enough.
 - **UDP**, any port. To need only one, set `nethernet-udp-port = 19200` under `[advanced]` and open that.
+- **UDP 19132** (`bind`) too with a plugin for [older game versions](plugins.md#players-on-other-game-versions).
 
 **Nobody but Beacon may reach your servers**, since they no longer check logins themselves. On the same
 machine, keep their ports closed. On another, allow only Beacon's IP: `ufw allow from <Beacon's IP>`.

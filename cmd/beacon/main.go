@@ -363,7 +363,7 @@ func main() {
 			log.Error("https for joining by address", "err", err)
 			exit(1)
 		}
-		if err := bridge.StartDirectIP(ctx, bridge.DirectIPConfig{
+		door := bridge.DirectIPConfig{
 			KeyFile:       "direct-ip.key",
 			TLS:           doorTLSConfig,
 			ListenAddress: cfg.RelayDirectIPListenAddress,
@@ -374,9 +374,14 @@ func main() {
 			Relay:         directIPRelay(relayConfig(withoutFirstServer(cfg), authSession, allowXUID, friendActivity, log)),
 			Extra:         directIPExtra(cfg, control),
 			Log:           log,
-		}); err != nil {
+		}
+		if err := bridge.StartDirectIP(ctx, door); err != nil {
 			log.Error("failed to start direct-ip front door", "err", err)
 			exit(1)
+		}
+		// Older games join by address over RakNet. Not having it stops nobody else.
+		if err := bridge.StartRakNet(ctx, door); err != nil {
+			log.Warn("older versions can't join by address", "err", err)
 		}
 	} else {
 		log.Info("direct-ip front door disabled (set relay_direct_ip to turn it on)")

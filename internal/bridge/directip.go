@@ -119,9 +119,9 @@ func StartDirectIP(ctx context.Context, cfg DirectIPConfig) error {
 		DisableTrickleICE: true,
 		// Clients whose clocks are a little off still join (clockLeeway).
 		VerifyClientIdentity: verifyClientIdentity,
-		// AllowAnonymous is left false: a real Bedrock client always presents an identity
-		// assertion, and accepting peers without one would remove the binding between an
-		// account and its connection.
+		// Older games send no identity. handOver lets those in for a plugin only
+		// (otherversions.go): a current game without one is still refused.
+		AllowAnonymous: true,
 	}.Listen(signaling)
 	if err != nil {
 		return fmt.Errorf("start direct-ip nethernet listener: %w", err)

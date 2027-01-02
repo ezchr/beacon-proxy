@@ -70,6 +70,7 @@ type VersionConn struct {
 	Protocol int32
 	remote   *playerAddr
 	key      *ecdsa.PublicKey
+	raknet   bool
 }
 
 // playerAddr is a handed-over player's address. It remembers which connection it was, and
@@ -86,6 +87,19 @@ func (c *VersionConn) RemoteAddr() net.Addr { return c.remote }
 // copied. gophertunnel's listener checks it.
 func (c *VersionConn) PublicKey() *ecdsa.PublicKey { return c.key }
 
+// DisableEncryption: over NetherNet a game does not use the game's encryption, whatever its
+// version (one without an identity answers the handshake unencrypted). Over RakNet it must: it is
+// all that shows the login is the player's own.
+func (c *VersionConn) DisableEncryption() bool { return !c.raknet }
+
+// BatchHeader is what a batch starts with: over RakNet the game's own, over NetherNet nothing.
+func (c *VersionConn) BatchHeader() []byte {
+	if c.raknet {
+		return []byte{0xfe}
+	}
+	return nil
+}
+
 // DisableCompression: this is the real game, which takes compression as usual.
 func (c *VersionConn) DisableCompression() bool { return false }
 
@@ -94,6 +108,7 @@ type incomingPlayer struct {
 	Protocol   int32  `json:"protocol"`
 	Address    string `json:"address"`
 	Key        string `json:"key"`
+	RakNet     bool   `json:"raknet"`
 }
 
 func (b *Beacon) incoming(params json.RawMessage) any {
@@ -139,7 +154,7 @@ func (l *VersionListener) open(a incomingPlayer) {
 		return
 	}
 	_ = c.SetDeadline(time.Time{})
-	vc := &VersionConn{PlayerConn: pc, Protocol: a.Protocol, remote: &playerAddr{incoming: a.Connection}}
+	vc := &VersionConn{PlayerConn: pc, Protocol: a.Protocol, remote: &playerAddr{incoming: a.Connection}, raknet: a.RakNet}
 	if ap, err := netip.ParseAddrPort(a.Address); err == nil {
 		vc.remote.TCPAddr = *net.TCPAddrFromAddrPort(ap)
 	}

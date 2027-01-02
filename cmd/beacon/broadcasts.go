@@ -174,7 +174,7 @@ func runBroadcast(ctx context.Context, name string, authSession *session.Session
 	if cfg.BackendTransport != bridge.TransportNetherNetNoRelay {
 		cfg.WorldPlayers = new(atomic.Int64)
 	}
-	if !proxy.Supported(cfg.Protocol) {
+	if cfg.Protocol != 0 && !proxy.Supported(cfg.Protocol) {
 		log.Warn("this broadcast advertises a protocol the relay does not serve: its players will be refused",
 			"protocol", cfg.Protocol, "version", cfg.Version, "served", proxy.SupportedProtocols())
 	}

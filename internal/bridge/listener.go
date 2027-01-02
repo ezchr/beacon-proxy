@@ -107,7 +107,9 @@ func Listen(ctx context.Context, authSession *session.Session, netherNetID uint6
 			l.brokers = append(l.brokers, broker)
 			return nil
 		}
-		ln, err := nethernet.ListenConfig{Log: log, ConnContext: connCtx, SettingEngine: &settings, VerifyClientIdentity: verifyClientIdentity}.Listen(sig)
+		// AllowAnonymous: older games send no identity. handOver lets those in for a plugin
+		// only (otherversions.go).
+		ln, err := nethernet.ListenConfig{Log: log, AllowAnonymous: true, ConnContext: connCtx, SettingEngine: &settings, VerifyClientIdentity: verifyClientIdentity}.Listen(sig)
 		if err != nil {
 			return err
 		}

@@ -307,6 +307,9 @@ func (p *plugin) openPlayer(ctx context.Context, c net.Conn, br *bufio.Reader, m
 			return err
 		}
 	}
+	if lp.Origin != nil {
+		lp.Ping = lp.Origin.Ping // of the game's connection, which is Beacon's own
+	}
 	h.ServePlayer(bridge.NewSocketConn(c, br, lp))
 }
 

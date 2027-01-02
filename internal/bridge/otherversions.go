@@ -13,6 +13,7 @@ import (
 
 	"github.com/df-mc/go-nethernet"
 	"github.com/ezchr/beacon-proxy/internal/proxy"
+	"github.com/sandertv/go-raknet"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
@@ -30,6 +31,9 @@ type OtherVersion struct {
 	// Key is the key the connection proved (base64 DER), empty if it proved none. The login must
 	// carry the same one, or it was copied from someone else: the plugin checks, as Beacon would.
 	Key string
+	// RakNet: the game came over RakNet, where batches start with their header and the login's
+	// encryption is what ties it to the connection.
+	RakNet bool
 	// Conn carries the game's batches: each Read of a batch with ReadPacket, each Write one batch.
 	Conn LocalBatches
 }
@@ -40,6 +44,15 @@ type OtherVersion struct {
 type Origin struct {
 	addr net.Addr
 	door Config
+	ping func() time.Duration
+}
+
+// Ping is the round trip of the game's own connection, 0 when it can't tell.
+func (o *Origin) Ping() time.Duration {
+	if o.ping == nil {
+		return 0
+	}
+	return o.ping()
 }
 
 // LocalBatches is a player's connection as whole batches.
@@ -75,16 +88,39 @@ const loginTime = 20 * time.Second
 // handOver looks at a new client's first batch and, if a plugin takes its version, gives the plugin
 // the whole connection and serves it to its end (true). Otherwise the connection comes back with
 // that batch still to be read, and everything else it can do.
-func handOver(ctx context.Context, conn *nethernet.Conn, door Config, release func(), log *slog.Logger) (backendConn, bool) {
+func handOver(ctx context.Context, conn backendConn, door Config, release func(), log *slog.Logger) (backendConn, bool) {
+	// A NetherNet connection with no identity is an old game's, or nothing Beacon lets in: the
+	// identity is what ties a login to its connection. Over RakNet the game's encryption does.
+	nc, isNetherNet := conn.(*nethernet.Conn)
+	anonymous := isNetherNet && nc.PublicKey() == nil
 	take := otherVersionTaker()
 	if take == nil {
+		if anonymous {
+			refuseAnonymous(nc, log)
+			return nil, true
+		}
 		return conn, false
 	}
 	first, handed := offer(ctx, conn, take, door, release, log)
 	if handed {
 		return nil, true
 	}
-	return &replayConn{Conn: conn, first: first}, false
+	if anonymous {
+		refuseAnonymous(nc, log)
+		return nil, true
+	}
+	switch c := conn.(type) {
+	case *nethernet.Conn:
+		return &replayConn{Conn: c, first: first}, false
+	case *raknet.Conn:
+		return &replayRakNet{Conn: c, first: first}, false
+	}
+	return &replayBatches{LocalBatches: conn, first: first}, false
+}
+
+func refuseAnonymous(conn *nethernet.Conn, log *slog.Logger) {
+	log.Info("connection without an identity refused", "address", conn.RemoteAddr().String())
+	_ = conn.Close()
 }
 
 // offer reads the first batch and hands the connection to take if it is of a version Beacon
@@ -111,12 +147,20 @@ func offer(ctx context.Context, conn LocalBatches, take OtherVersionTaker, door 
 			key = base64.StdEncoding.EncodeToString(der)
 		}
 	}
-	return first, take(ctx, OtherVersion{Protocol: version, Origin: &Origin{conn.RemoteAddr(), door}, Address: address, Key: key, Conn: &replayBatches{LocalBatches: conn, first: first}})
+	origin := &Origin{addr: conn.RemoteAddr(), door: door}
+	_, overRakNet := conn.(*raknet.Conn)
+	if l, ok := conn.(latencyReporter); ok {
+		origin.ping = func() time.Duration { return clientRoundTrip(l) }
+	}
+	return first, take(ctx, OtherVersion{Protocol: version, Origin: origin, Address: address, Key: key, RakNet: overRakNet, Conn: &replayBatches{LocalBatches: conn, first: first}})
 }
 
 // clientVersion reads the protocol from a client's first batch: RequestNetworkSettings, or the
 // Login that versions before it began with. Nothing is compressed or encrypted yet.
 func clientVersion(batch []byte) (int32, bool) {
+	if len(batch) > 0 && batch[0] == 0xfe {
+		batch = batch[1:]
+	}
 	length, n := binary.Uvarint(batch)
 	if n <= 0 || length > uint64(len(batch)-n) {
 		return 0, false
@@ -141,6 +185,20 @@ type replayConn struct {
 }
 
 func (c *replayConn) ReadPacket() ([]byte, error) {
+	if b := c.first; b != nil {
+		c.first = nil
+		return b, nil
+	}
+	return c.Conn.ReadPacket()
+}
+
+// replayRakNet is replayConn for a RakNet connection.
+type replayRakNet struct {
+	*raknet.Conn
+	first []byte
+}
+
+func (c *replayRakNet) ReadPacket() ([]byte, error) {
 	if b := c.first; b != nil {
 		c.first = nil
 		return b, nil
