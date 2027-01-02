@@ -41,6 +41,11 @@ Endstone can't learn a player's XUID, so permissions and allowlists by XUID don'
 Geyser get it by themselves; a Go server can also check the signature with the [`forwarding`](../forwarding)
 package.
 
+## PocketMine
+
+PocketMine forks see Beacon's IP and no XUID. The [BeaconPM](https://github.com/ezchr/BeaconPM) plugin gives
+them the real ones.
+
 ## Settings
 
 Every setting is explained in `beacon.toml`. `reload` applies most changes without a restart and says which
